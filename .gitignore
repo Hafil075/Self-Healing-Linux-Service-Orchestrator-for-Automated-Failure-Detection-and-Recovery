@@ -28,3 +28,4 @@ target/
 
 # Local secrets
 .env
+.vscode/settings.json

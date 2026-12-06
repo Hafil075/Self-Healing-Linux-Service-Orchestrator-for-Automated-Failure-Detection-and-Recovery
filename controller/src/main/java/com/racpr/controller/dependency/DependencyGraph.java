@@ -170,6 +170,26 @@ public final class DependencyGraph {
         return Optional.ofNullable(healthTargets.get(targetName));
     }
 
+    public Optional<ServiceDefinition> definitionOf(String service) {
+        if (service == null) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(services.get(service));
+    }
+
+    public Set<String> servicesForHealthTarget(String targetName) {
+        if (targetName == null || targetName.isBlank()) {
+            return Set.of();
+        }
+        Set<String> matching = new LinkedHashSet<>();
+        for (ServiceDefinition def : services.values()) {
+            if (targetName.equals(def.healthTarget())) {
+                matching.add(def.name());
+            }
+        }
+        return Collections.unmodifiableSet(matching);
+    }
+
     public Set<String> services() {
         return services.keySet();
     }

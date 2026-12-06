@@ -2,6 +2,7 @@ package com.racpr.agent.config;
 
 import com.racpr.agent.collect.HealthTarget;
 import com.racpr.agent.collect.ServiceWhitelist;
+import com.racpr.common.model.ActionType;
 import jakarta.annotation.PostConstruct;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -14,6 +15,8 @@ public class AgentProperties {
     private String hostId;
     private String controllerUrl;
     private long collectIntervalSeconds;
+    private long pollIntervalSeconds = 5;
+    private Actions actions = new Actions();
     private Whitelist whitelist = new Whitelist();
     private List<HealthTargetConfig> healthTargets = new ArrayList<>();
 
@@ -29,8 +32,15 @@ public class AgentProperties {
             throw new IllegalStateException(
                     "agent.collectIntervalSeconds must be positive, got: " + collectIntervalSeconds);
         }
+        if (pollIntervalSeconds <= 0) {
+            throw new IllegalStateException(
+                    "agent.pollIntervalSeconds must be positive, got: " + pollIntervalSeconds);
+        }
         if (whitelist == null || whitelist.getServices() == null || whitelist.getServices().isEmpty()) {
             throw new IllegalStateException("agent.whitelist.services must not be empty");
+        }
+        if (whitelist.getActions() == null || whitelist.getActions().isEmpty()) {
+            throw new IllegalStateException("agent.whitelist.actions must not be empty");
         }
         // Validate service name format at startup as well.
         new ServiceWhitelist(whitelist.getServices());
@@ -60,6 +70,22 @@ public class AgentProperties {
         this.collectIntervalSeconds = collectIntervalSeconds;
     }
 
+    public long getPollIntervalSeconds() {
+        return pollIntervalSeconds;
+    }
+
+    public void setPollIntervalSeconds(long pollIntervalSeconds) {
+        this.pollIntervalSeconds = pollIntervalSeconds;
+    }
+
+    public Actions getActions() {
+        return actions;
+    }
+
+    public void setActions(Actions actions) {
+        this.actions = actions;
+    }
+
     public Whitelist getWhitelist() {
         return whitelist;
     }
@@ -85,8 +111,21 @@ public class AgentProperties {
                 .toList();
     }
 
+    public static class Actions {
+        private boolean dryRun = true;
+
+        public boolean isDryRun() {
+            return dryRun;
+        }
+
+        public void setDryRun(boolean dryRun) {
+            this.dryRun = dryRun;
+        }
+    }
+
     public static class Whitelist {
         private List<String> services = new ArrayList<>();
+        private List<ActionType> actions = new ArrayList<>();
 
         public List<String> getServices() {
             return services;
@@ -94,6 +133,14 @@ public class AgentProperties {
 
         public void setServices(List<String> services) {
             this.services = services;
+        }
+
+        public List<ActionType> getActions() {
+            return actions;
+        }
+
+        public void setActions(List<ActionType> actions) {
+            this.actions = actions;
         }
     }
 

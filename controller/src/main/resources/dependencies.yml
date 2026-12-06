@@ -1,0 +1,12 @@
+services:
+  apache2:
+    dependsOn: [mysql]
+    healthTarget: website
+    importance: high
+  mysql:
+    dependsOn: []
+    importance: critical
+healthTargets:
+  website:
+    url: http://localhost/health
+    timeoutMs: 2000

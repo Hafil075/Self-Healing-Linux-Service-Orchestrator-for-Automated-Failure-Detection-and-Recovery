@@ -1,5 +1,6 @@
 package com.racpr.agent.config;
 
+import com.racpr.common.model.ActionType;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -19,7 +20,10 @@ class AgentPropertiesTests {
                         "agent.host-id=vm-1",
                         "agent.controller-url=http://localhost:8080",
                         "agent.collect-interval-seconds=15",
+                        "agent.poll-interval-seconds=7",
+                        "agent.actions.dry-run=false",
                         "agent.whitelist.services=apache2,mysql",
+                        "agent.whitelist.actions=RESTART_SERVICE,START_SERVICE",
                         "agent.health-targets[0].name=website",
                         "agent.health-targets[0].url=http://localhost/",
                         "agent.health-targets[0].timeout-ms=1500")
@@ -29,7 +33,11 @@ class AgentPropertiesTests {
                     assertThat(props.getHostId()).isEqualTo("vm-1");
                     assertThat(props.getControllerUrl()).isEqualTo("http://localhost:8080");
                     assertThat(props.getCollectIntervalSeconds()).isEqualTo(15);
+                    assertThat(props.getPollIntervalSeconds()).isEqualTo(7);
+                    assertThat(props.getActions().isDryRun()).isFalse();
                     assertThat(props.getWhitelist().getServices()).containsExactly("apache2", "mysql");
+                    assertThat(props.getWhitelist().getActions())
+                            .containsExactly(ActionType.RESTART_SERVICE, ActionType.START_SERVICE);
                     assertThat(props.toHealthTargets()).hasSize(1);
                     assertThat(props.toHealthTargets().getFirst().name()).isEqualTo("website");
                     assertThat(props.toHealthTargets().getFirst().url()).isEqualTo("http://localhost/");
@@ -77,13 +85,50 @@ class AgentPropertiesTests {
                         "agent.host-id=vm-1",
                         "agent.controller-url=http://localhost:8080",
                         "agent.collect-interval-seconds=0",
-                        "agent.whitelist.services=mysql")
+                        "agent.whitelist.services=mysql",
+                        "agent.whitelist.actions=START_SERVICE")
                 .run(context -> {
                     assertThat(context).hasFailed();
                     assertThat(context.getStartupFailure())
                             .hasRootCauseInstanceOf(IllegalStateException.class)
                             .rootCause()
                             .hasMessageContaining("collectIntervalSeconds");
+                });
+    }
+
+    @Test
+    void failsWhenPollIntervalIsNonPositive() {
+        contextRunner
+                .withPropertyValues(
+                        "agent.host-id=vm-1",
+                        "agent.controller-url=http://localhost:8080",
+                        "agent.collect-interval-seconds=10",
+                        "agent.poll-interval-seconds=0",
+                        "agent.whitelist.services=mysql",
+                        "agent.whitelist.actions=START_SERVICE")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasRootCauseInstanceOf(IllegalStateException.class)
+                            .rootCause()
+                            .hasMessageContaining("pollIntervalSeconds");
+                });
+    }
+
+    @Test
+    void failsWhenActionWhitelistIsEmpty() {
+        contextRunner
+                .withPropertyValues(
+                        "agent.host-id=vm-1",
+                        "agent.controller-url=http://localhost:8080",
+                        "agent.collect-interval-seconds=10",
+                        "agent.whitelist.services=mysql")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasRootCauseInstanceOf(IllegalStateException.class)
+                            .rootCause()
+                            .hasMessageContaining("whitelist.actions");
                 });
     }
 

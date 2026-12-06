@@ -1,6 +1,10 @@
 package com.racpr.agent.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.racpr.agent.action.ActionExecutor;
+import com.racpr.agent.action.ActionPoller;
+import com.racpr.agent.action.ActionWhitelist;
+import com.racpr.agent.action.WhitelistedActionExecutor;
 import com.racpr.agent.collect.HealthChecker;
 import com.racpr.agent.collect.HttpHealthChecker;
 import com.racpr.agent.collect.ServiceStateCollector;
@@ -84,5 +88,44 @@ public class AgentConfiguration {
                 telemetrySender,
                 telemetryBuffer,
                 clock);
+    }
+
+    @Bean
+    public ActionWhitelist actionWhitelist(AgentProperties properties) {
+        return new ActionWhitelist(properties.getWhitelist().getActions());
+    }
+
+    @Bean
+    public ActionExecutor actionExecutor(
+            AgentProperties properties,
+            ServiceWhitelist serviceWhitelist,
+            ActionWhitelist actionWhitelist,
+            CommandRunner commandRunner,
+            HealthChecker healthChecker,
+            Clock clock) {
+        return new WhitelistedActionExecutor(
+                properties.getHostId(),
+                serviceWhitelist,
+                actionWhitelist,
+                commandRunner,
+                healthChecker,
+                properties.toHealthTargets(),
+                clock,
+                properties.getActions().isDryRun(),
+                WhitelistedActionExecutor.DEFAULT_MAX_RECENT_ACTIONS);
+    }
+
+    @Bean
+    public ActionPoller actionPoller(
+            RestClient.Builder restClientBuilder,
+            AgentProperties properties,
+            ActionExecutor actionExecutor,
+            ObjectMapper objectMapper) {
+        return new ActionPoller(
+                restClientBuilder,
+                properties.getControllerUrl(),
+                properties.getHostId(),
+                actionExecutor,
+                objectMapper);
     }
 }

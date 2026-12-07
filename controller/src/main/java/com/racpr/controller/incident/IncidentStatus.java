@@ -14,6 +14,6 @@ public enum IncidentStatus {
     ESCALATED;
 
     public boolean isTerminal() {
-        return this == RESOLVED || this == ROLLED_BACK || this == ESCALATED;
+        return this == RESOLVED || this == ROLLED_BACK;
     }
 }

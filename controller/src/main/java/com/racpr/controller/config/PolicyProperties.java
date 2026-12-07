@@ -20,6 +20,8 @@ public class PolicyProperties {
     private RateLimit rateLimit = new RateLimit();
     private long actionTimeoutSeconds = 30;
     private RiskWeights riskWeights = new RiskWeights();
+    private Verification verification = new Verification();
+    private IncidentPolicy incident = new IncidentPolicy();
 
     @PostConstruct
     public void validate() {
@@ -50,6 +52,21 @@ public class PolicyProperties {
         if (riskWeights.getW1() < 0 || riskWeights.getW2() < 0
                 || riskWeights.getW3() < 0 || riskWeights.getW4() < 0) {
             throw new IllegalStateException("policy.riskWeights must not contain negative weights");
+        }
+        if (verification == null) {
+            throw new IllegalStateException("policy.verification must not be null");
+        }
+        if (verification.getWindowSeconds() <= 0) {
+            throw new IllegalStateException("policy.verification.windowSeconds must be positive");
+        }
+        if (verification.getTimeoutSeconds() <= 0) {
+            throw new IllegalStateException("policy.verification.timeoutSeconds must be positive");
+        }
+        if (incident == null) {
+            throw new IllegalStateException("policy.incident must not be null");
+        }
+        if (incident.getClearSnapshots() <= 0) {
+            throw new IllegalStateException("policy.incident.clearSnapshots must be positive");
         }
     }
 
@@ -107,6 +124,22 @@ public class PolicyProperties {
 
     public void setRiskWeights(RiskWeights riskWeights) {
         this.riskWeights = riskWeights;
+    }
+
+    public Verification getVerification() {
+        return verification;
+    }
+
+    public void setVerification(Verification verification) {
+        this.verification = verification;
+    }
+
+    public IncidentPolicy getIncident() {
+        return incident;
+    }
+
+    public void setIncident(IncidentPolicy incident) {
+        this.incident = incident;
     }
 
     public static class Whitelist {
@@ -187,6 +220,39 @@ public class PolicyProperties {
 
         public void setW4(double w4) {
             this.w4 = w4;
+        }
+    }
+
+    public static class Verification {
+        private long windowSeconds = 30;
+        private long timeoutSeconds = 60;
+
+        public long getWindowSeconds() {
+            return windowSeconds;
+        }
+
+        public void setWindowSeconds(long windowSeconds) {
+            this.windowSeconds = windowSeconds;
+        }
+
+        public long getTimeoutSeconds() {
+            return timeoutSeconds;
+        }
+
+        public void setTimeoutSeconds(long timeoutSeconds) {
+            this.timeoutSeconds = timeoutSeconds;
+        }
+    }
+
+    public static class IncidentPolicy {
+        private int clearSnapshots = 3;
+
+        public int getClearSnapshots() {
+            return clearSnapshots;
+        }
+
+        public void setClearSnapshots(int clearSnapshots) {
+            this.clearSnapshots = clearSnapshots;
         }
     }
 }

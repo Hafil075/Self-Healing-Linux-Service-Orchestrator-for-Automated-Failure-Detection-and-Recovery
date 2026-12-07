@@ -2,6 +2,7 @@ package com.racpr.controller.api;
 
 import com.racpr.common.model.ActionCommand;
 import com.racpr.common.model.ActionResult;
+import com.racpr.controller.incident.IncidentService;
 import com.racpr.controller.recovery.ActionQueue;
 import com.racpr.controller.recovery.QueuedAction;
 import org.springframework.http.HttpStatus;
@@ -26,9 +27,11 @@ import java.util.Optional;
 public class ActionController {
 
     private final ActionQueue actionQueue;
+    private final IncidentService incidentService;
 
-    public ActionController(ActionQueue actionQueue) {
+    public ActionController(ActionQueue actionQueue, IncidentService incidentService) {
         this.actionQueue = actionQueue;
+        this.incidentService = incidentService;
     }
 
     @GetMapping("/agents/{hostId}/actions/pending")
@@ -48,9 +51,12 @@ public class ActionController {
                     "Path actionId '" + actionId + "' does not match body actionId '" + result.actionId() + "'");
         }
         Optional<QueuedAction> recorded = actionQueue.recordResult(result);
-        return recorded
-                .map(ResponseEntity::ok)
-                .orElseGet(() -> ResponseEntity.notFound().build());
+        if (recorded.isEmpty()) {
+            return ResponseEntity.notFound().build();
+        }
+        QueuedAction completed = recorded.get();
+        incidentService.recordActionResult(completed);
+        return ResponseEntity.ok(completed);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

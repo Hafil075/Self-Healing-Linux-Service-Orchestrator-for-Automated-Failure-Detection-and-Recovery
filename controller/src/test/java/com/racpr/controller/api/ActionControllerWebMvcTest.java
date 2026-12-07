@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.racpr.common.model.ActionCommand;
 import com.racpr.common.model.ActionResult;
 import com.racpr.common.model.ActionType;
+import com.racpr.controller.incident.IncidentService;
 import com.racpr.controller.recovery.ActionQueue;
 import com.racpr.controller.recovery.QueuedAction;
 import com.racpr.controller.recovery.QueuedActionStatus;
@@ -19,6 +20,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -36,6 +38,9 @@ class ActionControllerWebMvcTest {
 
     @MockitoBean
     private ActionQueue actionQueue;
+
+    @MockitoBean
+    private IncidentService incidentService;
 
     @Test
     void returnsPendingActionsOnceAndHandlesActionResultStatuses() throws Exception {
@@ -68,6 +73,8 @@ class ActionControllerWebMvcTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("COMPLETED"))
                 .andExpect(jsonPath("$.result.success").value(true));
+
+        verify(incidentService).recordActionResult(completed);
 
         ActionResult unknownResult = new ActionResult("missing-act", true, "ok", 50L, now);
         when(actionQueue.recordResult(unknownResult)).thenReturn(Optional.empty());

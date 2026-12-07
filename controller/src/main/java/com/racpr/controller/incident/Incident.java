@@ -9,6 +9,9 @@ import java.util.Objects;
 
 /**
  * Immutable incident record tracking lifecycle state, root-cause diagnosis, and ordered events.
+ *
+ * <p>An {@code ESCALATED} incident remains open ({@code closedAt == null}) until symptoms clear
+ * across the configured consecutive snapshot window.
  */
 public record Incident(
         String id,
@@ -34,7 +37,7 @@ public record Incident(
     }
 
     public boolean isOpen() {
-        return !status.isTerminal();
+        return closedAt == null && !status.isTerminal();
     }
 
     public long nextSequence() {
@@ -48,9 +51,8 @@ public record Incident(
         return new Incident(id, hostId, status, rootCause, confidence, updated, openedAt, closedAt);
     }
 
-    public Incident withStatus(IncidentStatus newStatus, Instant closedAtIfTerminal) {
-        Instant nextClosedAt = newStatus.isTerminal() ? closedAtIfTerminal : closedAt;
-        return new Incident(id, hostId, newStatus, rootCause, confidence, events, openedAt, nextClosedAt);
+    public Incident withStatus(IncidentStatus newStatus, Instant newClosedAt) {
+        return new Incident(id, hostId, newStatus, rootCause, confidence, events, openedAt, newClosedAt);
     }
 
     public Incident withDiagnosis(String newRootCause, Confidence newConfidence, IncidentStatus newStatus) {

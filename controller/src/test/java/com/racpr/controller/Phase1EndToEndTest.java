@@ -125,6 +125,11 @@ class Phase1EndToEndTest {
         QueuedAction completed = actionQueue.findByActionId(command.actionId()).orElseThrow();
         assertEquals(QueuedActionStatus.COMPLETED, completed.status());
         assertEquals(result, completed.result());
+
+        Incident afterResult = incidentStore.findById(incident.id()).orElseThrow();
+        assertEquals(IncidentStatus.VERIFYING, afterResult.status());
+        assertTrue(afterResult.events().stream().anyMatch(e -> "ACTION_RESULT".equals(e.type())));
+        assertTrue(afterResult.events().stream().anyMatch(e -> "ACTION_EXECUTED".equals(e.type())));
     }
 
     @Test
@@ -158,10 +163,11 @@ class Phase1EndToEndTest {
         Instant base = Instant.now();
 
         for (int i = 1; i <= 3; i++) {
+            Instant cycleStart = base.plusSeconds((long) i * 40);
             mockMvc.perform(post("/api/v1/telemetry")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(
-                                    phase1Snapshot("vm-rl-1", base.plusSeconds(i)))))
+                                    phase1Snapshot("vm-rl-1", cycleStart))))
                     .andExpect(status().isAccepted());
             drainAsyncIncidentWorker();
 
@@ -173,18 +179,33 @@ class Phase1EndToEndTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.length()").value(1));
 
-            ActionResult res = new ActionResult(cmd.actionId(), true, "started", 100L, Instant.now());
+            ActionResult res = new ActionResult(cmd.actionId(), true, "started", 100L, cycleStart);
             mockMvc.perform(post("/api/v1/actions/" + cmd.actionId() + "/result")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(res)))
                     .andExpect(status().isOk());
+
+            // Verify recovery across the 30s observation window so the incident resolves cleanly.
+            mockMvc.perform(post("/api/v1/telemetry")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(
+                                    healthySnapshot("vm-rl-1", cycleStart.plusSeconds(1)))))
+                    .andExpect(status().isAccepted());
+            drainAsyncIncidentWorker();
+
+            mockMvc.perform(post("/api/v1/telemetry")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(
+                                    healthySnapshot("vm-rl-1", cycleStart.plusSeconds(31)))))
+                    .andExpect(status().isAccepted());
+            drainAsyncIncidentWorker();
         }
 
-        // 4th attempt within the 10-minute window must be blocked by RateLimitGate and escalated.
+        // 4th failure within the 10-minute window must be blocked by RateLimitGate and escalated.
         mockMvc.perform(post("/api/v1/telemetry")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(
-                                phase1Snapshot("vm-rl-1", base.plusSeconds(10)))))
+                                phase1Snapshot("vm-rl-1", base.plusSeconds(200)))))
                 .andExpect(status().isAccepted());
         drainAsyncIncidentWorker();
 
@@ -210,5 +231,16 @@ class Phase1EndToEndTest {
                         new ServiceStatus("mysql", ActiveState.INACTIVE, "dead", 0, at)),
                 List.of(new HealthCheckResult(
                         "website", "http://localhost/health", 500, 30L, false, "HTTP 500", at)));
+    }
+
+    private static TelemetrySnapshot healthySnapshot(String hostId, Instant at) {
+        return new TelemetrySnapshot(
+                hostId,
+                at,
+                List.of(
+                        new ServiceStatus("apache2", ActiveState.ACTIVE, "running", 0, at),
+                        new ServiceStatus("mysql", ActiveState.ACTIVE, "running", 0, at)),
+                List.of(new HealthCheckResult(
+                        "website", "http://localhost/health", 200, 10L, true, null, at)));
     }
 }

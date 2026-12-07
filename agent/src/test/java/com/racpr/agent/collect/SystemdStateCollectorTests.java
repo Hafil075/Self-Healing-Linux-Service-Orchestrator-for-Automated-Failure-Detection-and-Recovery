@@ -29,7 +29,7 @@ class SystemdStateCollectorTests {
     void parsesActiveServiceOutputAndUsesExpectedCommand() {
         commandRunner.respondWith(new CommandOutput(
                 0,
-                "ActiveState=active\nSubState=running\nNRestarts=0\n",
+                "LoadState=loaded\nActiveState=active\nSubState=running\nNRestarts=0\n",
                 "",
                 false));
 
@@ -43,7 +43,7 @@ class SystemdStateCollectorTests {
 
         assertEquals(1, commandRunner.invocations().size());
         assertEquals(
-                List.of("systemctl", "show", "apache2", "--property=ActiveState,SubState,NRestarts"),
+                List.of("systemctl", "show", "apache2", "--property=LoadState,ActiveState,SubState,NRestarts"),
                 commandRunner.invocations().getFirst().args());
     }
 
@@ -51,7 +51,7 @@ class SystemdStateCollectorTests {
     void parsesFailedServiceOutput() {
         commandRunner.respondWith(new CommandOutput(
                 0,
-                "ActiveState=failed\nSubState=failed\nNRestarts=3\n",
+                "LoadState=loaded\nActiveState=failed\nSubState=failed\nNRestarts=3\n",
                 "",
                 false));
 
@@ -67,7 +67,7 @@ class SystemdStateCollectorTests {
     void parsesInactiveServiceOutput() {
         commandRunner.respondWith(new CommandOutput(
                 0,
-                "ActiveState=inactive\nSubState=dead\nNRestarts=1\n",
+                "LoadState=loaded\nActiveState=inactive\nSubState=dead\nNRestarts=1\n",
                 "",
                 false));
 
@@ -76,6 +76,52 @@ class SystemdStateCollectorTests {
         assertEquals(ActiveState.INACTIVE, status.activeState());
         assertEquals("dead", status.subState());
         assertEquals(1, status.restartCount());
+    }
+
+    @Test
+    void returnsUnknownWhenLoadStateIsNotFoundEvenIfActiveStateIsInactive() {
+        commandRunner.respondWith(new CommandOutput(
+                0,
+                "LoadState=not-found\nActiveState=inactive\nSubState=dead\nNRestarts=0\n",
+                "",
+                false));
+
+        ServiceStatus status = collector.collect("mysql");
+
+        assertEquals(ActiveState.UNKNOWN, status.activeState());
+        assertEquals("not-found", status.subState());
+        assertEquals(0, status.restartCount());
+        assertEquals(FIXED_NOW, status.observedAt());
+    }
+
+    @Test
+    void returnsUnknownWhenLoadStateIsMasked() {
+        commandRunner.respondWith(new CommandOutput(
+                0,
+                "LoadState=masked\nActiveState=inactive\nSubState=dead\nNRestarts=0\n",
+                "",
+                false));
+
+        ServiceStatus status = collector.collect("mysql");
+
+        assertEquals(ActiveState.UNKNOWN, status.activeState());
+        assertEquals("masked", status.subState());
+        assertEquals(0, status.restartCount());
+    }
+
+    @Test
+    void returnsUnknownWhenLoadStateIsError() {
+        commandRunner.respondWith(new CommandOutput(
+                0,
+                "LoadState=error\nActiveState=inactive\nSubState=dead\nNRestarts=0\n",
+                "",
+                false));
+
+        ServiceStatus status = collector.collect("mysql");
+
+        assertEquals(ActiveState.UNKNOWN, status.activeState());
+        assertEquals("error", status.subState());
+        assertEquals(0, status.restartCount());
     }
 
     @Test

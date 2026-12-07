@@ -16,6 +16,8 @@ import com.racpr.agent.report.RestTelemetrySender;
 import com.racpr.agent.report.TelemetryBuffer;
 import com.racpr.agent.report.TelemetrySender;
 import com.racpr.agent.scheduler.CollectionCycle;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -27,6 +29,8 @@ import java.time.Clock;
 @Configuration
 @EnableConfigurationProperties(AgentProperties.class)
 public class AgentConfiguration {
+
+    private static final Logger log = LoggerFactory.getLogger(AgentConfiguration.class);
 
     @Bean
     @ConditionalOnMissingBean
@@ -103,6 +107,13 @@ public class AgentConfiguration {
             CommandRunner commandRunner,
             HealthChecker healthChecker,
             Clock clock) {
+        boolean dryRun = properties.getActions().isDryRun();
+        String message = dryRunStartupMessage(dryRun);
+        if (dryRun) {
+            log.info(message);
+        } else {
+            log.warn(message);
+        }
         return new WhitelistedActionExecutor(
                 properties.getHostId(),
                 serviceWhitelist,
@@ -111,8 +122,14 @@ public class AgentConfiguration {
                 healthChecker,
                 properties.toHealthTargets(),
                 clock,
-                properties.getActions().isDryRun(),
+                dryRun,
                 WhitelistedActionExecutor.DEFAULT_MAX_RECENT_ACTIONS);
+    }
+
+    static String dryRunStartupMessage(boolean dryRun) {
+        return dryRun
+                ? "dry-run mode: no commands will be executed"
+                : "ACTION EXECUTION IS ENABLED (agent.actions.dryRun=false)";
     }
 
     @Bean

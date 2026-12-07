@@ -56,7 +56,7 @@ public class SystemdStateCollector implements ServiceStateCollector {
                 "systemctl",
                 "show",
                 serviceName,
-                "--property=ActiveState,SubState,NRestarts");
+                "--property=LoadState,ActiveState,SubState,NRestarts");
 
         Instant observedAt = clock.instant();
         CommandOutput output;
@@ -73,6 +73,16 @@ public class SystemdStateCollector implements ServiceStateCollector {
         }
 
         Map<String, String> properties = parseKeyValueLines(output.stdout());
+        String loadState = properties.get("LoadState");
+        if (loadState != null && !loadState.isBlank()) {
+            String normalizedLoadState = loadState.trim().toLowerCase(Locale.ROOT);
+            if ("not-found".equals(normalizedLoadState)
+                    || "masked".equals(normalizedLoadState)
+                    || "error".equals(normalizedLoadState)) {
+                return new ServiceStatus(serviceName, ActiveState.UNKNOWN, normalizedLoadState, 0, observedAt);
+            }
+        }
+
         String rawActiveState = properties.get("ActiveState");
         if (rawActiveState == null || rawActiveState.isBlank()) {
             return unknownStatus(serviceName, observedAt);

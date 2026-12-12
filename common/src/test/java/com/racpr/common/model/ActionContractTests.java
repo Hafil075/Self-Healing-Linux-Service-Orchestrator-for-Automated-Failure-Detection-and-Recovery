@@ -36,7 +36,7 @@ class ActionContractTests {
         assertEquals("started mysql", result.summary());
         assertEquals(120L, result.durationMs());
         assertEquals(finishedAt, result.finishedAt());
-        assertEquals(4, ActionType.values().length);
+        assertEquals(5, ActionType.values().length);
     }
 
     @Test

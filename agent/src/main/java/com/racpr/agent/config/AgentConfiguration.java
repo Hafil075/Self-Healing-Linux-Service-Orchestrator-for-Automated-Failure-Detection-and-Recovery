@@ -5,6 +5,8 @@ import com.racpr.agent.action.ActionExecutor;
 import com.racpr.agent.action.ActionPoller;
 import com.racpr.agent.action.ActionWhitelist;
 import com.racpr.agent.action.WhitelistedActionExecutor;
+import com.racpr.agent.collect.DiskUsageCollector;
+import com.racpr.agent.collect.FileStoreDiskUsageCollector;
 import com.racpr.agent.collect.HealthChecker;
 import com.racpr.agent.collect.HttpHealthChecker;
 import com.racpr.agent.collect.ServiceStateCollector;
@@ -76,10 +78,16 @@ public class AgentConfiguration {
     }
 
     @Bean
+    public DiskUsageCollector diskUsageCollector(AgentProperties properties) {
+        return new FileStoreDiskUsageCollector(properties.getDisk().getPaths());
+    }
+
+    @Bean
     public CollectionCycle collectionCycle(
             AgentProperties properties,
             ServiceStateCollector serviceStateCollector,
             HealthChecker healthChecker,
+            DiskUsageCollector diskUsageCollector,
             TelemetrySender telemetrySender,
             TelemetryBuffer telemetryBuffer,
             Clock clock) {
@@ -89,6 +97,7 @@ public class AgentConfiguration {
                 properties.toHealthTargets(),
                 serviceStateCollector,
                 healthChecker,
+                diskUsageCollector,
                 telemetrySender,
                 telemetryBuffer,
                 clock);

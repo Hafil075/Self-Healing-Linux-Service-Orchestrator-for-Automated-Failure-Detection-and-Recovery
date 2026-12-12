@@ -1,5 +1,7 @@
 package com.racpr.controller.dependency;
 
+import com.racpr.common.model.ActionType;
+
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -175,6 +177,18 @@ public final class DependencyGraph {
             return Optional.empty();
         }
         return Optional.ofNullable(services.get(service));
+    }
+
+    public Optional<ServiceDefinition> profileOf(String service) {
+        return definitionOf(service);
+    }
+
+    public Optional<List<ActionType>> allowedActionsOf(String service) {
+        return definitionOf(service).map(ServiceDefinition::allowedActions);
+    }
+
+    public Optional<RestartMode> restartModeOf(String service) {
+        return definitionOf(service).map(ServiceDefinition::restart);
     }
 
     public Set<String> servicesForHealthTarget(String targetName) {

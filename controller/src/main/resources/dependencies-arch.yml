@@ -1,0 +1,19 @@
+services:
+  demo-web:
+    unit: demo-web.service
+    dependsOn: [racpr-mariadb]
+    importance: high
+    healthTarget: website
+    allowedActions: [START_SERVICE, RESTART_SERVICE, CLEAN_PATH]
+    restart: approval
+    diskMount: /var/lib/racpr-demo
+    diskThresholdPercent: 90
+  racpr-mariadb:
+    dependsOn: []
+    importance: critical
+    allowedActions: [START_SERVICE]
+    restart: never
+healthTargets:
+  website:
+    url: http://localhost:8088/
+    timeoutMs: 2000

@@ -132,6 +132,39 @@ class AgentPropertiesTests {
                 });
     }
 
+    @Test
+    void bindsAndValidatesDiskPaths() {
+        contextRunner
+                .withPropertyValues(
+                        "agent.host-id=vm-1",
+                        "agent.controller-url=http://localhost:8080",
+                        "agent.collect-interval-seconds=10",
+                        "agent.whitelist.services=mysql",
+                        "agent.whitelist.actions=START_SERVICE",
+                        "agent.disk.paths=/,/var/lib")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    AgentProperties props = context.getBean(AgentProperties.class);
+                    assertThat(props.getDisk().getPaths()).containsExactly("/", "/var/lib");
+                });
+
+        contextRunner
+                .withPropertyValues(
+                        "agent.host-id=vm-1",
+                        "agent.controller-url=http://localhost:8080",
+                        "agent.collect-interval-seconds=10",
+                        "agent.whitelist.services=mysql",
+                        "agent.whitelist.actions=START_SERVICE",
+                        "agent.disk.paths[0]=   ")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasRootCauseInstanceOf(IllegalStateException.class)
+                            .rootCause()
+                            .hasMessageContaining("disk.paths");
+                });
+    }
+
     @Configuration
     @EnableConfigurationProperties(AgentProperties.class)
     static class TestConfig {

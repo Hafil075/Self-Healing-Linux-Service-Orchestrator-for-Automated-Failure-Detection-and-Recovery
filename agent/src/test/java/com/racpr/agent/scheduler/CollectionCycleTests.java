@@ -1,5 +1,6 @@
 package com.racpr.agent.scheduler;
 
+import com.racpr.agent.collect.DiskUsageCollector;
 import com.racpr.agent.collect.HealthChecker;
 import com.racpr.agent.collect.HealthTarget;
 import com.racpr.agent.collect.ServiceStateCollector;
@@ -7,6 +8,7 @@ import com.racpr.agent.report.SendOutcome;
 import com.racpr.agent.report.TelemetryBuffer;
 import com.racpr.agent.report.TelemetrySender;
 import com.racpr.common.model.ActiveState;
+import com.racpr.common.model.DiskUsage;
 import com.racpr.common.model.HealthCheckResult;
 import com.racpr.common.model.ServiceStatus;
 import com.racpr.common.model.TelemetrySnapshot;
@@ -169,6 +171,56 @@ class CollectionCycleTests {
         assertEquals(T1, sent.get(0).collectedAt());
         assertEquals(T2, sent.get(1).collectedAt());
         assertEquals(T3, sent.get(2).collectedAt());
+    }
+
+    @Test
+    void includesDiskUsagesAndSurvivesThrowingDiskCollector() {
+        Clock clock = Clock.fixed(T1, ZoneOffset.UTC);
+        ServiceStateCollector stateCollector = service ->
+                new ServiceStatus(service, ActiveState.ACTIVE, "running", 0, T1);
+        HealthChecker healthChecker = target ->
+                new HealthCheckResult(target.name(), target.url(), 200, 5L, true, null, T1);
+        DiskUsage expectedDisk = new DiskUsage("/var/lib/racpr-demo", 1000L, 400L);
+
+        List<TelemetrySnapshot> sent = new ArrayList<>();
+        TelemetrySender sender = snapshot -> {
+            sent.add(snapshot);
+            return SendOutcome.SENT;
+        };
+
+        CollectionCycle cycleWithDisks = new CollectionCycle(
+                "vm-1",
+                List.of("mysql"),
+                List.of(new HealthTarget("website", "http://localhost/", 2000)),
+                stateCollector,
+                healthChecker,
+                () -> List.of(expectedDisk),
+                sender,
+                new TelemetryBuffer(),
+                clock);
+
+        TelemetrySnapshot withDisks = cycleWithDisks.runOnce();
+        assertEquals(List.of(expectedDisk), withDisks.disks());
+
+        DiskUsageCollector throwingDiskCollector = () -> {
+            throw new RuntimeException("simulated disk failure");
+        };
+        CollectionCycle cycleWithFailingDisks = new CollectionCycle(
+                "vm-1",
+                List.of("mysql"),
+                List.of(new HealthTarget("website", "http://localhost/", 2000)),
+                stateCollector,
+                healthChecker,
+                throwingDiskCollector,
+                sender,
+                new TelemetryBuffer(),
+                clock);
+
+        TelemetrySnapshot withoutDisks = cycleWithFailingDisks.runOnce();
+        assertTrue(withoutDisks.disks().isEmpty());
+        assertEquals(1, withoutDisks.services().size());
+        assertEquals(1, withoutDisks.healthChecks().size());
+        assertEquals(2, sent.size());
     }
 
     private static final class MutableClock extends Clock {

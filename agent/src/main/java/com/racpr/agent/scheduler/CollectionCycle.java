@@ -1,5 +1,6 @@
 package com.racpr.agent.scheduler;
 
+import com.racpr.agent.collect.DiskUsageCollector;
 import com.racpr.agent.collect.HealthChecker;
 import com.racpr.agent.collect.HealthTarget;
 import com.racpr.agent.collect.ServiceStateCollector;
@@ -7,6 +8,7 @@ import com.racpr.agent.report.SendOutcome;
 import com.racpr.agent.report.TelemetryBuffer;
 import com.racpr.agent.report.TelemetrySender;
 import com.racpr.common.model.ActiveState;
+import com.racpr.common.model.DiskUsage;
 import com.racpr.common.model.HealthCheckResult;
 import com.racpr.common.model.ServiceStatus;
 import com.racpr.common.model.TelemetrySnapshot;
@@ -32,6 +34,7 @@ public class CollectionCycle {
     private final List<HealthTarget> healthTargets;
     private final ServiceStateCollector serviceStateCollector;
     private final HealthChecker healthChecker;
+    private final DiskUsageCollector diskUsageCollector;
     private final TelemetrySender telemetrySender;
     private final TelemetryBuffer telemetryBuffer;
     private final Clock clock;
@@ -45,6 +48,20 @@ public class CollectionCycle {
             TelemetrySender telemetrySender,
             TelemetryBuffer telemetryBuffer,
             Clock clock) {
+        this(hostId, services, healthTargets, serviceStateCollector, healthChecker,
+                List::of, telemetrySender, telemetryBuffer, clock);
+    }
+
+    public CollectionCycle(
+            String hostId,
+            List<String> services,
+            List<HealthTarget> healthTargets,
+            ServiceStateCollector serviceStateCollector,
+            HealthChecker healthChecker,
+            DiskUsageCollector diskUsageCollector,
+            TelemetrySender telemetrySender,
+            TelemetryBuffer telemetryBuffer,
+            Clock clock) {
         if (hostId == null || hostId.isBlank()) {
             throw new IllegalArgumentException("hostId must not be blank");
         }
@@ -54,6 +71,7 @@ public class CollectionCycle {
         this.serviceStateCollector = Objects.requireNonNull(
                 serviceStateCollector, "serviceStateCollector must not be null");
         this.healthChecker = Objects.requireNonNull(healthChecker, "healthChecker must not be null");
+        this.diskUsageCollector = Objects.requireNonNull(diskUsageCollector, "diskUsageCollector must not be null");
         this.telemetrySender = Objects.requireNonNull(telemetrySender, "telemetrySender must not be null");
         this.telemetryBuffer = Objects.requireNonNull(telemetryBuffer, "telemetryBuffer must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
@@ -63,8 +81,10 @@ public class CollectionCycle {
         Instant collectedAt = clock.instant();
         List<ServiceStatus> serviceStatuses = collectServices(collectedAt);
         List<HealthCheckResult> healthResults = collectHealthTargets(collectedAt);
+        List<DiskUsage> disks = collectDisks();
 
-        TelemetrySnapshot snapshot = new TelemetrySnapshot(hostId, collectedAt, serviceStatuses, healthResults);
+        TelemetrySnapshot snapshot = new TelemetrySnapshot(
+                hostId, collectedAt, serviceStatuses, healthResults, disks);
 
         if (!flushBuffer()) {
             telemetryBuffer.offer(snapshot);
@@ -111,6 +131,16 @@ public class CollectionCycle {
             }
         }
         return results;
+    }
+
+    private List<DiskUsage> collectDisks() {
+        try {
+            List<DiskUsage> disks = diskUsageCollector.collect();
+            return disks == null ? List.of() : disks;
+        } catch (RuntimeException e) {
+            log.warn("Disk usage collection failed: {}", e.getMessage());
+            return List.of();
+        }
     }
 
     private boolean flushBuffer() {

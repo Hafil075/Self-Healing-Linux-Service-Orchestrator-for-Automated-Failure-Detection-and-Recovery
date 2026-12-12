@@ -109,6 +109,7 @@ public class WhitelistedActionExecutor implements ActionExecutor {
             case WAIT -> executeWait(command);
             case DEEP_HEALTH_CHECK -> executeDeepHealthCheck(command);
             case START_SERVICE, RESTART_SERVICE -> executeSystemctl(command);
+            case CLEAN_PATH -> rejected(command, "CLEAN_PATH executor is not implemented yet");
         };
 
         recordRecentResult(command.actionId(), result);

@@ -23,6 +23,7 @@ public class SystemdStateCollector implements ServiceStateCollector {
 
     private static final Logger log = LoggerFactory.getLogger(SystemdStateCollector.class);
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(5);
+    private static final String UINT64_MAX = "18446744073709551615";
 
     private final CommandRunner commandRunner;
     private final ServiceWhitelist whitelist;
@@ -56,7 +57,7 @@ public class SystemdStateCollector implements ServiceStateCollector {
                 "systemctl",
                 "show",
                 serviceName,
-                "--property=LoadState,ActiveState,SubState,NRestarts");
+                "--property=LoadState,ActiveState,SubState,NRestarts,MemoryCurrent");
 
         Instant observedAt = clock.instant();
         CommandOutput output;
@@ -94,8 +95,9 @@ public class SystemdStateCollector implements ServiceStateCollector {
             subState = "unknown";
         }
         int restartCount = parseRestartCount(properties.get("NRestarts"));
+        Long memoryBytes = parseMemoryBytes(properties.get("MemoryCurrent"));
 
-        return new ServiceStatus(serviceName, activeState, subState, restartCount, observedAt);
+        return new ServiceStatus(serviceName, activeState, subState, restartCount, observedAt, memoryBytes);
     }
 
     private static Map<String, String> parseKeyValueLines(String stdout) {
@@ -132,6 +134,22 @@ public class SystemdStateCollector implements ServiceStateCollector {
             return Math.max(0, parsed);
         } catch (NumberFormatException e) {
             return 0;
+        }
+    }
+
+    private static Long parseMemoryBytes(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        if ("[not set]".equalsIgnoreCase(trimmed) || UINT64_MAX.equals(trimmed)) {
+            return null;
+        }
+        try {
+            long parsed = Long.parseLong(trimmed);
+            return parsed >= 0 ? parsed : null;
+        } catch (NumberFormatException e) {
+            return null;
         }
     }
 

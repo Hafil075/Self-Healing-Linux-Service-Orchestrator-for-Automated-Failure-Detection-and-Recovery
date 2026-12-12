@@ -7,5 +7,15 @@ public record ServiceStatus(
         ActiveState activeState,
         String subState,
         int restartCount,
-        Instant observedAt) {
+        Instant observedAt,
+        Long memoryBytes) {
+
+    public ServiceStatus(
+            String serviceName,
+            ActiveState activeState,
+            String subState,
+            int restartCount,
+            Instant observedAt) {
+        this(serviceName, activeState, subState, restartCount, observedAt, null);
+    }
 }

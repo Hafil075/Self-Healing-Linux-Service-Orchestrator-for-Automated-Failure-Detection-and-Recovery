@@ -19,6 +19,7 @@ public class AgentProperties {
     private Actions actions = new Actions();
     private Whitelist whitelist = new Whitelist();
     private List<HealthTargetConfig> healthTargets = new ArrayList<>();
+    private Disk disk = new Disk();
 
     @PostConstruct
     public void validate() {
@@ -44,6 +45,14 @@ public class AgentProperties {
         }
         // Validate service name format at startup as well.
         new ServiceWhitelist(whitelist.getServices());
+        if (disk == null || disk.getPaths() == null) {
+            throw new IllegalStateException("agent.disk.paths must not be null");
+        }
+        for (String path : disk.getPaths()) {
+            if (path == null || path.isBlank()) {
+                throw new IllegalStateException("agent.disk.paths must not contain blank entries");
+            }
+        }
     }
 
     public String getHostId() {
@@ -109,6 +118,26 @@ public class AgentProperties {
         return healthTargets.stream()
                 .map(HealthTargetConfig::toHealthTarget)
                 .toList();
+    }
+
+    public Disk getDisk() {
+        return disk;
+    }
+
+    public void setDisk(Disk disk) {
+        this.disk = disk;
+    }
+
+    public static class Disk {
+        private List<String> paths = new ArrayList<>();
+
+        public List<String> getPaths() {
+            return paths;
+        }
+
+        public void setPaths(List<String> paths) {
+            this.paths = paths;
+        }
     }
 
     public static class Actions {

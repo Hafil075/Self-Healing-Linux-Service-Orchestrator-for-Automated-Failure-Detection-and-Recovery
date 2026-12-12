@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -43,7 +44,7 @@ class SystemdStateCollectorTests {
 
         assertEquals(1, commandRunner.invocations().size());
         assertEquals(
-                List.of("systemctl", "show", "apache2", "--property=LoadState,ActiveState,SubState,NRestarts"),
+                List.of("systemctl", "show", "apache2", "--property=LoadState,ActiveState,SubState,NRestarts,MemoryCurrent"),
                 commandRunner.invocations().getFirst().args());
     }
 
@@ -208,5 +209,36 @@ class SystemdStateCollectorTests {
         assertThrows(IllegalArgumentException.class, () -> collector.collect("$(id)"));
         assertThrows(IllegalArgumentException.class, () -> collector.collect("a b"));
         assertTrue(commandRunner.invocations().isEmpty());
+    }
+
+    @Test
+    void parsesMemoryCurrentRealValueAndTreatsSentinelOrMissingAsNull() {
+        commandRunner.respondWith(new CommandOutput(
+                0,
+                "LoadState=loaded\nActiveState=active\nSubState=running\nNRestarts=0\nMemoryCurrent=134217728\n",
+                "",
+                false));
+        assertEquals(134_217_728L, collector.collect("apache2").memoryBytes());
+
+        commandRunner.respondWith(new CommandOutput(
+                0,
+                "LoadState=loaded\nActiveState=active\nSubState=running\nNRestarts=0\nMemoryCurrent=[not set]\n",
+                "",
+                false));
+        assertNull(collector.collect("apache2").memoryBytes());
+
+        commandRunner.respondWith(new CommandOutput(
+                0,
+                "LoadState=loaded\nActiveState=active\nSubState=running\nNRestarts=0\nMemoryCurrent=18446744073709551615\n",
+                "",
+                false));
+        assertNull(collector.collect("apache2").memoryBytes());
+
+        commandRunner.respondWith(new CommandOutput(
+                0,
+                "LoadState=loaded\nActiveState=active\nSubState=running\nNRestarts=0\n",
+                "",
+                false));
+        assertNull(collector.collect("apache2").memoryBytes());
     }
 }

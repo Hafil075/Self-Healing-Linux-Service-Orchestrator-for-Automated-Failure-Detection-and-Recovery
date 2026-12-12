@@ -1,0 +1,6 @@
+config.env
+results/*.csv
+results/raw/*
+!results/raw/.gitkeep
+results/meta/*
+!results/meta/.gitkeep

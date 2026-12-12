@@ -1,0 +1,4 @@
+trial,scenario,approach,t_inject_ms,recovered,ttr_ms,downtime_ms,detect_ms,unnecessary_restarts,final_incident_status,notes
+1,F3_db_down,B3_threshold,1796878497188,false,NA,119478,NA,29,NA,timeout
+2,F3_db_down,B3_threshold,1796878651021,false,NA,119528,NA,29,NA,timeout
+3,F3_db_down,B3_threshold,1796878804873,false,NA,119472,NA,29,NA,timeout

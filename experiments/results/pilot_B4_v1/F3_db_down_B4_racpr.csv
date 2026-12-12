@@ -1,0 +1,4 @@
+trial,scenario,approach,t_inject_ms,recovered,ttr_ms,downtime_ms,detect_ms,unnecessary_restarts,final_incident_status,notes
+1,F3_db_down,B4_racpr,1796881588032,true,8831,8380,886,0,VERIFYING,
+2,F3_db_down,B4_racpr,1796881640048,false,NA,9431,4325,0,VERIFYING,
+3,F3_db_down,B4_racpr,1796881691985,true,9877,9427,2788,0,VERIFYING,

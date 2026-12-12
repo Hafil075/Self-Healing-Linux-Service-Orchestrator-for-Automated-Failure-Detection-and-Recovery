@@ -1,0 +1,4 @@
+trial,scenario,approach,t_inject_ms,recovered,ttr_ms,downtime_ms,detect_ms,unnecessary_restarts,final_incident_status,notes
+1,F3_db_down,B2_systemd,1796879593376,false,NA,119543,NA,0,NA,timeout
+2,F3_db_down,B2_systemd,1796879748578,false,NA,119430,NA,0,NA,timeout
+3,F3_db_down,B2_systemd,1796879903683,false,NA,119427,NA,0,NA,timeout

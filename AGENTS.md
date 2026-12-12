@@ -21,6 +21,7 @@ Rule-based core first. ML is optional and comes later.
 - Database: `docker compose up -d`
 
 ## Conventions
+-Before any task, read docs/PRODUCT_SCOPE.md. Anything not listed there as in scope is out of scope.
 - Plan first, then implement one small piece at a time.
 - Add JUnit tests for every diagnosis and policy rule.
 - Keep changes small; one concern per PR.

@@ -1,5 +1,6 @@
 package com.racpr.controller.dependency;
 
+import com.racpr.common.model.ActionType;
 import org.springframework.stereotype.Component;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.error.YAMLException;
@@ -99,7 +100,21 @@ public class DependencyConfigLoader {
             List<String> dependsOn = parseDependsOn(serviceName, body.get("dependsOn"));
             ServiceImportance importance = parseImportance(serviceName, body.get("importance"));
             String healthTarget = parseHealthTarget(serviceName, body.get("healthTarget"));
-            result.put(serviceName, new ServiceDefinition(serviceName, dependsOn, importance, healthTarget));
+            String unit = parseUnit(serviceName, body.get("unit"));
+            List<ActionType> allowedActions = parseAllowedActions(serviceName, body.get("allowedActions"));
+            RestartMode restart = parseRestartMode(serviceName, body.get("restart"));
+            String diskMount = parseDiskMount(serviceName, body.get("diskMount"));
+            Integer diskThresholdPercent = parseDiskThresholdPercent(serviceName, body.get("diskThresholdPercent"));
+            result.put(serviceName, new ServiceDefinition(
+                    serviceName,
+                    dependsOn,
+                    importance,
+                    healthTarget,
+                    unit,
+                    allowedActions,
+                    restart,
+                    diskMount,
+                    diskThresholdPercent));
         }
         return result;
     }
@@ -145,6 +160,85 @@ public class DependencyConfigLoader {
         return requireNonBlankString(
                 rawHealthTarget,
                 "'healthTarget' for service '" + serviceName + "' must be a non-blank string");
+    }
+
+    private String parseUnit(String serviceName, Object rawUnit) {
+        if (rawUnit == null) {
+            return serviceName + ".service";
+        }
+        return requireNonBlankString(
+                rawUnit,
+                "'unit' for service '" + serviceName + "' must be a non-blank string");
+    }
+
+    private List<ActionType> parseAllowedActions(String serviceName, Object rawAllowedActions) {
+        if (rawAllowedActions == null) {
+            return null;
+        }
+        if (!(rawAllowedActions instanceof List<?> rawList)) {
+            throw new IllegalArgumentException(
+                    "'allowedActions' for service '" + serviceName + "' must be a list");
+        }
+        List<ActionType> actions = new ArrayList<>(rawList.size());
+        for (Object item : rawList) {
+            String actionName = requireNonBlankString(
+                    item,
+                    "'allowedActions' for service '" + serviceName + "' must contain non-blank action names");
+            try {
+                actions.add(ActionType.valueOf(actionName.toUpperCase(Locale.ROOT)));
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException(
+                        "Unknown action '" + actionName + "' in 'allowedActions' for service '" + serviceName + "'");
+            }
+        }
+        return actions;
+    }
+
+    private RestartMode parseRestartMode(String serviceName, Object rawRestart) {
+        if (rawRestart == null) {
+            return RestartMode.APPROVAL;
+        }
+        String value = requireNonBlankString(
+                rawRestart,
+                "'restart' for service '" + serviceName + "' must be a non-blank string");
+        try {
+            return RestartMode.valueOf(value.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(
+                    "Invalid restart value '" + value + "' for service '" + serviceName
+                            + "'. Expected one of: auto, approval, never");
+        }
+    }
+
+    private String parseDiskMount(String serviceName, Object rawDiskMount) {
+        if (rawDiskMount == null) {
+            return null;
+        }
+        return requireNonBlankString(
+                rawDiskMount,
+                "'diskMount' for service '" + serviceName + "' must be a non-blank string");
+    }
+
+    private Integer parseDiskThresholdPercent(String serviceName, Object rawThreshold) {
+        if (rawThreshold == null) {
+            return null;
+        }
+        if (rawThreshold instanceof Number num) {
+            double asDouble = num.doubleValue();
+            int value = num.intValue();
+            if (asDouble != value) {
+                throw new IllegalArgumentException(
+                        "'diskThresholdPercent' for service '" + serviceName + "' must be an integer");
+            }
+            if (value < 1 || value > 100) {
+                throw new IllegalArgumentException(
+                        "'diskThresholdPercent' for service '" + serviceName
+                                + "' must be between 1 and 100, got: " + value);
+            }
+            return value;
+        }
+        throw new IllegalArgumentException(
+                "'diskThresholdPercent' for service '" + serviceName + "' must be a number");
     }
 
     private Map<String, HealthTargetDefinition> parseHealthTargets(Object rawHealthTargets) {

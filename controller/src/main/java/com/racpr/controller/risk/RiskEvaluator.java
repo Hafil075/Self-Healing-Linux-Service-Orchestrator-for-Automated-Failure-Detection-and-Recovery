@@ -61,6 +61,7 @@ public class RiskEvaluator {
             case DEEP_HEALTH_CHECK -> 0.1;
             case START_SERVICE -> 0.3;
             case RESTART_SERVICE -> 0.8;
+            case CLEAN_PATH -> 0.6;
         };
 
         Confidence confidence = context.diagnosis().confidence();

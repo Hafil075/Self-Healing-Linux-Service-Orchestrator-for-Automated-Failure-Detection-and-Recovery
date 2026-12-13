@@ -17,10 +17,12 @@ import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Rule-based diagnosis engine combining {@link FailureDetector} symptoms with a
@@ -49,7 +51,7 @@ public class DiagnosisEngine {
      * @return an empty {@link Optional} when no symptoms are detected (Rule 5).
      */
     public Optional<Diagnosis> diagnose(TelemetrySnapshot snapshot, DependencyGraph graph) {
-        return diagnose(snapshot, null, graph);
+        return diagnose(snapshot, null, graph, DiagnosisContext.empty());
     }
 
     /**
@@ -61,11 +63,44 @@ public class DiagnosisEngine {
             TelemetrySnapshot current,
             TelemetrySnapshot previous,
             DependencyGraph graph) {
+        return diagnose(current, previous, graph, DiagnosisContext.empty());
+    }
+
+    /**
+     * Evaluates a single snapshot against {@code graph} with streak context.
+     */
+    public Optional<Diagnosis> diagnose(
+            TelemetrySnapshot snapshot,
+            DependencyGraph graph,
+            DiagnosisContext context) {
+        return diagnose(snapshot, null, graph, context);
+    }
+
+    /**
+     * Evaluates {@code current} (with optional {@code previous} and {@link DiagnosisContext}) against {@code graph}.
+     *
+     * <p>Rule precedence:
+     * <ol>
+     *   <li>Dependency down ({@link FailureClass#DEPENDENCY_DOWN})</li>
+     *   <li>Service FAILED/INACTIVE with healthy upstream ({@link FailureClass#CRASH})</li>
+     *   <li>Disk pressure ({@link FailureClass#DISK_PRESSURE})</li>
+     *   <li>Persistent unhealthy health target on active service ({@link FailureClass#HANG})</li>
+     *   <li>Transient unhealthy target before threshold / missing dependency / restarts ({@link FailureClass#UNKNOWN})</li>
+     * </ol>
+     *
+     * @return an empty {@link Optional} when no symptoms are detected.
+     */
+    public Optional<Diagnosis> diagnose(
+            TelemetrySnapshot current,
+            TelemetrySnapshot previous,
+            DependencyGraph graph,
+            DiagnosisContext context) {
         Objects.requireNonNull(current, "current snapshot must not be null");
         Objects.requireNonNull(graph, "graph must not be null");
+        DiagnosisContext effectiveContext = context != null ? context : DiagnosisContext.empty();
 
         List<Symptom> symptoms = failureDetector.detect(current, previous, graph);
-        // Rule 5: No symptoms -> no diagnosis.
+        // No symptoms -> no diagnosis.
         if (symptoms.isEmpty()) {
             return Optional.empty();
         }
@@ -76,14 +111,15 @@ public class DiagnosisEngine {
                 .toList();
 
         Diagnosis missingDependencyFallback = null;
-        Diagnosis appFaultFallback = null;
+        ActiveUnhealthyCheck activeUnhealthyCandidate = null;
+        Diagnosis unmappedAppFaultFallback = null;
 
-        // Evaluate unhealthy health checks first (Rule 1, with Rule 4 / Rule 3 fallbacks).
+        // Evaluate unhealthy health checks first for Rule 1 (DEPENDENCY_DOWN), keeping fallbacks for Rules 4/5.
         for (Symptom checkSymptom : unhealthyChecks) {
             String affectedService = checkSymptom.serviceName();
             if (affectedService == null || !graph.contains(affectedService)) {
-                if (appFaultFallback == null) {
-                    appFaultFallback = buildUnmappedHealthCheckDiagnosis(checkSymptom, symptoms);
+                if (unmappedAppFaultFallback == null) {
+                    unmappedAppFaultFallback = buildUnmappedHealthCheckDiagnosis(checkSymptom, symptoms);
                 }
                 continue;
             }
@@ -98,7 +134,7 @@ public class DiagnosisEngine {
             }
 
             if (affectedStatus.activeState() != ActiveState.ACTIVE) {
-                // Service itself is not ACTIVE; Rule 2 (or Rule 4 if its upstream is missing) handles it.
+                // Service itself is not ACTIVE; Rule 2 (CRASH) or missing-upstream fallback handles it.
                 continue;
             }
 
@@ -128,7 +164,7 @@ public class DiagnosisEngine {
                         symptoms));
             }
 
-            // Rule 4: Needed upstream service missing from snapshot (state unknown).
+            // Needed upstream service missing from snapshot (state unknown).
             if (!missingUpstreams.isEmpty()) {
                 if (missingDependencyFallback == null) {
                     missingDependencyFallback = buildMissingUpstreamForHealthCheckDiagnosis(
@@ -137,10 +173,12 @@ public class DiagnosisEngine {
                 continue;
             }
 
-            // Rule 3: Health unhealthy, service ACTIVE, all upstreams ACTIVE -> application-level fault.
-            if (appFaultFallback == null) {
-                appFaultFallback = buildRule3AppFaultDiagnosis(
-                        checkSymptom, affectedService, upstreamDepths.keySet(), symptoms);
+            // Service ACTIVE, all upstreams ACTIVE, health unhealthy -> eligible for Rule 4 (HANG) or Rule 5 (observing).
+            if (activeUnhealthyCandidate == null
+                    || effectiveContext.streakFor(checkSymptom.healthTarget())
+                            > effectiveContext.streakFor(activeUnhealthyCandidate.checkSymptom().healthTarget())) {
+                activeUnhealthyCandidate = new ActiveUnhealthyCheck(
+                        checkSymptom, affectedService, List.copyOf(upstreamDepths.keySet()));
             }
         }
 
@@ -177,14 +215,36 @@ public class DiagnosisEngine {
             }
         }
 
+        // Rule 3: Disk pressure on a service (HIGH if its health target is also unhealthy, else MEDIUM).
+        List<Symptom> diskSymptoms = symptoms.stream()
+                .filter(s -> s.type() == SymptomType.DISK_PRESSURE)
+                .toList();
+        if (!diskSymptoms.isEmpty()) {
+            return Optional.of(buildDiskPressureDiagnosis(
+                    diskSymptoms, unhealthyChecks, graph, symptoms));
+        }
+
         if (missingDependencyFallback != null) {
             return Optional.of(missingDependencyFallback);
         }
         if (failingWithMissingUpstream != null) {
             return Optional.of(failingWithMissingUpstream);
         }
-        if (appFaultFallback != null) {
-            return Optional.of(appFaultFallback);
+
+        // Rule 4 (HANG) or Rule 5 (transient app fault, observing).
+        if (activeUnhealthyCandidate != null) {
+            int streak = effectiveContext.streakFor(activeUnhealthyCandidate.checkSymptom().healthTarget());
+            int threshold = effectiveContext.hangThreshold();
+            if (streak >= threshold) {
+                return Optional.of(buildHangDiagnosis(
+                        activeUnhealthyCandidate, streak, threshold, symptoms));
+            }
+            return Optional.of(buildTransientAppFaultDiagnosis(
+                    activeUnhealthyCandidate, streak, threshold, symptoms));
+        }
+
+        if (unmappedAppFaultFallback != null) {
+            return Optional.of(unmappedAppFaultFallback);
         }
 
         // Fallback when only restart-count increases were observed.
@@ -232,7 +292,13 @@ public class DiagnosisEngine {
                 + ") is the likely root cause of unhealthy health target '"
                 + checkSymptom.healthTarget() + "' on active service '" + affectedService + "'.";
 
-        return new Diagnosis(deepestFailing, confidence, symptoms, evidence, explanation);
+        return new Diagnosis(
+                deepestFailing,
+                confidence,
+                symptoms,
+                evidence,
+                explanation,
+                FailureClass.DEPENDENCY_DOWN);
     }
 
     private Diagnosis buildRule2Diagnosis(
@@ -270,34 +336,122 @@ public class DiagnosisEngine {
                 + " while all upstream dependencies are ACTIVE, making '" + serviceName
                 + "' the likely root cause.";
 
-        return new Diagnosis(serviceName, Confidence.HIGH, symptoms, evidence, explanation);
+        return new Diagnosis(
+                serviceName,
+                Confidence.HIGH,
+                symptoms,
+                evidence,
+                explanation,
+                FailureClass.CRASH);
     }
 
-    private Diagnosis buildRule3AppFaultDiagnosis(
-            Symptom checkSymptom,
-            String affectedService,
-            Iterable<String> upstreams,
+    private Diagnosis buildDiskPressureDiagnosis(
+            List<Symptom> diskSymptoms,
+            List<Symptom> unhealthyChecks,
+            DependencyGraph graph,
             List<Symptom> symptoms) {
+        Set<String> unhealthyServices = new LinkedHashSet<>();
+        for (Symptom check : unhealthyChecks) {
+            if (check.serviceName() != null) {
+                unhealthyServices.add(check.serviceName());
+            }
+        }
+
+        Symptom primary = diskSymptoms.stream()
+                .max(Comparator
+                        .comparingInt((Symptom s) -> unhealthyServices.contains(s.serviceName()) ? 1 : 0)
+                        .thenComparingInt(s -> importanceRank(graph, s.serviceName())))
+                .orElse(diskSymptoms.getFirst());
+
+        String serviceName = primary.serviceName();
+        List<EvidenceItem> evidence = new ArrayList<>();
+        evidence.add(new EvidenceItem(primary.detail(), "disk:" + serviceName));
+
+        boolean targetUnhealthy = false;
+        for (Symptom check : unhealthyChecks) {
+            if (serviceName != null && serviceName.equals(check.serviceName())) {
+                targetUnhealthy = true;
+                evidence.add(new EvidenceItem(check.detail(), "healthCheck:" + check.healthTarget()));
+            }
+        }
+
+        Confidence confidence = targetUnhealthy ? Confidence.HIGH : Confidence.MEDIUM;
+        String explanation = targetUnhealthy
+                ? "Disk pressure on '" + serviceName + "' is likely impacting its unhealthy health target."
+                : "Disk pressure on '" + serviceName + "' is likely degrading service capacity.";
+
+        return new Diagnosis(
+                serviceName,
+                confidence,
+                symptoms,
+                evidence,
+                explanation,
+                FailureClass.DISK_PRESSURE);
+    }
+
+    private Diagnosis buildHangDiagnosis(
+            ActiveUnhealthyCheck candidate,
+            int streak,
+            int threshold,
+            List<Symptom> symptoms) {
+        String affectedService = candidate.affectedService();
+        Symptom checkSymptom = candidate.checkSymptom();
+        List<String> upstreams = candidate.upstreams();
+
+        List<EvidenceItem> evidence = new ArrayList<>();
+        evidence.add(new EvidenceItem(checkSymptom.detail(), "healthCheck:" + checkSymptom.healthTarget()));
+        String upstreamNote = upstreams.isEmpty()
+                ? "no upstream dependencies configured"
+                : "all upstream dependencies (" + String.join(", ", upstreams) + ") are ACTIVE";
+        evidence.add(new EvidenceItem(
+                "Service '" + affectedService + "' is ACTIVE and " + upstreamNote,
+                "service:" + affectedService));
+        evidence.add(new EvidenceItem(
+                "Health target '" + checkSymptom.healthTarget() + "' remained unhealthy for "
+                        + streak + " consecutive snapshots (threshold=" + threshold + ")",
+                "healthStreak:" + checkSymptom.healthTarget()));
+
+        String explanation = "Service '" + affectedService + "' is likely experiencing a service hang: health target '"
+                + checkSymptom.healthTarget() + "' remained unhealthy for " + streak
+                + " consecutive snapshots while '" + affectedService + "' and all upstream dependencies are ACTIVE.";
+
+        return new Diagnosis(
+                affectedService,
+                Confidence.MEDIUM,
+                symptoms,
+                evidence,
+                explanation,
+                FailureClass.HANG);
+    }
+
+    private Diagnosis buildTransientAppFaultDiagnosis(
+            ActiveUnhealthyCheck candidate,
+            int streak,
+            int threshold,
+            List<Symptom> symptoms) {
+        String affectedService = candidate.affectedService();
+        Symptom checkSymptom = candidate.checkSymptom();
+        List<String> upstreams = candidate.upstreams();
+
         List<EvidenceItem> evidence = new ArrayList<>();
         evidence.add(new EvidenceItem(
                 checkSymptom.detail(),
                 "healthCheck:" + checkSymptom.healthTarget()));
 
-        List<String> upstreamList = new ArrayList<>();
-        upstreams.forEach(upstreamList::add);
-        String upstreamNote = upstreamList.isEmpty()
+        String upstreamNote = upstreams.isEmpty()
                 ? "no upstream dependencies configured"
-                : "all upstream dependencies (" + String.join(", ", upstreamList) + ") are ACTIVE";
+                : "all upstream dependencies (" + String.join(", ", upstreams) + ") are ACTIVE";
         evidence.add(new EvidenceItem(
                 "Service '" + affectedService + "' is ACTIVE and " + upstreamNote
-                        + "; this looks like an application-level fault",
+                        + "; this looks like an application-level fault, observing ("
+                        + streak + "/" + threshold + " before hang threshold)",
                 "diagnosis:application-level"));
 
         String explanation = "An application-level fault on '" + affectedService
                 + "' is likely because health target '" + checkSymptom.healthTarget()
                 + "' is unhealthy while '" + affectedService + "' and all upstream dependencies are ACTIVE.";
 
-        return new Diagnosis(null, Confidence.LOW, symptoms, evidence, explanation);
+        return new Diagnosis(null, Confidence.LOW, symptoms, evidence, explanation, FailureClass.UNKNOWN);
     }
 
     private Diagnosis buildMissingAffectedServiceDiagnosis(
@@ -461,4 +615,9 @@ public class DiagnosisEngine {
                 .map(ServiceImportance::ordinal)
                 .orElse(-1);
     }
+
+    private record ActiveUnhealthyCheck(
+            Symptom checkSymptom,
+            String affectedService,
+            List<String> upstreams) {}
 }

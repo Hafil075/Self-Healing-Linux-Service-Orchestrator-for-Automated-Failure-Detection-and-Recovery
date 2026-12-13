@@ -24,6 +24,8 @@ import java.util.concurrent.CancellationException;
  */
 public class ActionPoller {
 
+    public static final String AGENT_TOKEN_HEADER = "X-Agent-Token";
+
     private static final Logger log = LoggerFactory.getLogger(ActionPoller.class);
     private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(3);
     private static final Duration DEFAULT_READ_TIMEOUT = Duration.ofSeconds(5);
@@ -34,6 +36,7 @@ public class ActionPoller {
     private final String hostId;
     private final ActionExecutor actionExecutor;
     private final ObjectMapper objectMapper;
+    private final String agentToken;
 
     public ActionPoller(
             RestClient.Builder restClientBuilder,
@@ -48,7 +51,26 @@ public class ActionPoller {
                 actionExecutor,
                 objectMapper,
                 DEFAULT_CONNECT_TIMEOUT,
-                DEFAULT_READ_TIMEOUT);
+                DEFAULT_READ_TIMEOUT,
+                null);
+    }
+
+    public ActionPoller(
+            RestClient.Builder restClientBuilder,
+            String controllerUrl,
+            String hostId,
+            ActionExecutor actionExecutor,
+            ObjectMapper objectMapper,
+            String agentToken) {
+        this(
+                restClientBuilder,
+                controllerUrl,
+                hostId,
+                actionExecutor,
+                objectMapper,
+                DEFAULT_CONNECT_TIMEOUT,
+                DEFAULT_READ_TIMEOUT,
+                agentToken);
     }
 
     public ActionPoller(
@@ -59,6 +81,26 @@ public class ActionPoller {
             ObjectMapper objectMapper,
             Duration connectTimeout,
             Duration readTimeout) {
+        this(
+                restClientBuilder,
+                controllerUrl,
+                hostId,
+                actionExecutor,
+                objectMapper,
+                connectTimeout,
+                readTimeout,
+                null);
+    }
+
+    public ActionPoller(
+            RestClient.Builder restClientBuilder,
+            String controllerUrl,
+            String hostId,
+            ActionExecutor actionExecutor,
+            ObjectMapper objectMapper,
+            Duration connectTimeout,
+            Duration readTimeout,
+            String agentToken) {
         Objects.requireNonNull(restClientBuilder, "restClientBuilder must not be null");
         if (controllerUrl == null || controllerUrl.isBlank()) {
             throw new IllegalArgumentException("controllerUrl must not be blank");
@@ -71,6 +113,7 @@ public class ActionPoller {
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         Objects.requireNonNull(connectTimeout, "connectTimeout must not be null");
         Objects.requireNonNull(readTimeout, "readTimeout must not be null");
+        this.agentToken = (agentToken != null && !agentToken.isBlank()) ? agentToken : null;
 
         HttpClient httpClient = HttpClient.newBuilder()
                 .connectTimeout(connectTimeout)
@@ -107,6 +150,11 @@ public class ActionPoller {
         try {
             String body = restClient.get()
                     .uri("/api/v1/agents/{hostId}/actions/pending", hostId)
+                    .headers(headers -> {
+                        if (agentToken != null) {
+                            headers.set(AGENT_TOKEN_HEADER, agentToken);
+                        }
+                    })
                     .retrieve()
                     .body(String.class);
             if (body == null || body.isBlank()) {
@@ -132,6 +180,11 @@ public class ActionPoller {
         try {
             restClient.post()
                     .uri("/api/v1/actions/{actionId}/result", result.actionId())
+                    .headers(headers -> {
+                        if (agentToken != null) {
+                            headers.set(AGENT_TOKEN_HEADER, agentToken);
+                        }
+                    })
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(jsonPayload)
                     .retrieve()

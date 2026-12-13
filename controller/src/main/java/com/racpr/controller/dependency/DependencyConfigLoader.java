@@ -8,6 +8,8 @@ import org.yaml.snakeyaml.error.YAMLException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -60,6 +62,35 @@ public class DependencyConfigLoader {
         } catch (IOException e) {
             throw new IllegalArgumentException("Failed to close resource stream for " + resourcePath, e);
         }
+    }
+
+    public DependencyGraph loadFromFile(Path filePath) {
+        if (filePath == null) {
+            throw new IllegalArgumentException("Dependency configuration file path must not be null");
+        }
+        if (!Files.exists(filePath) || !Files.isRegularFile(filePath)) {
+            throw new IllegalArgumentException("Dependency configuration file not found: " + filePath);
+        }
+        try (InputStream in = Files.newInputStream(filePath)) {
+            return load(in);
+        } catch (IOException e) {
+            throw new IllegalArgumentException(
+                    "Failed to read dependency configuration file " + filePath + ": " + e.getMessage(), e);
+        }
+    }
+
+    public DependencyGraph loadLocation(String location) {
+        if (location == null || location.isBlank()) {
+            throw new IllegalArgumentException("Dependency configuration path must not be blank");
+        }
+        if (location.startsWith("file:")) {
+            String rawPath = location.substring("file:".length());
+            if (rawPath.isBlank()) {
+                throw new IllegalArgumentException("Dependency configuration file path must not be blank: " + location);
+            }
+            return loadFromFile(Path.of(rawPath));
+        }
+        return loadFromClasspath(location);
     }
 
     private DependencyGraph buildGraph(Object parsed) {

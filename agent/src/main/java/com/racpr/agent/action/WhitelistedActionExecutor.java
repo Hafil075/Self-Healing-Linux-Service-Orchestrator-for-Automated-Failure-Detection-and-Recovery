@@ -15,6 +15,7 @@ import org.slf4j.LoggerFactory;
 import java.time.Clock;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -36,6 +37,8 @@ public class WhitelistedActionExecutor implements ActionExecutor {
     private final CommandRunner commandRunner;
     private final HealthChecker healthChecker;
     private final List<HealthTarget> healthTargets;
+    private final PathCleaner pathCleaner;
+    private final Map<String, String> cleanPathDirectories;
     private final Clock clock;
     private final boolean dryRun;
     private final int maxRecentActions;
@@ -49,7 +52,7 @@ public class WhitelistedActionExecutor implements ActionExecutor {
             Clock clock,
             boolean dryRun) {
         this(hostId, serviceWhitelist, actionWhitelist, commandRunner, null, List.of(),
-                clock, dryRun, DEFAULT_MAX_RECENT_ACTIONS);
+                null, Map.of(), clock, dryRun, DEFAULT_MAX_RECENT_ACTIONS);
     }
 
     public WhitelistedActionExecutor(
@@ -59,6 +62,22 @@ public class WhitelistedActionExecutor implements ActionExecutor {
             CommandRunner commandRunner,
             HealthChecker healthChecker,
             List<HealthTarget> healthTargets,
+            Clock clock,
+            boolean dryRun,
+            int maxRecentActions) {
+        this(hostId, serviceWhitelist, actionWhitelist, commandRunner, healthChecker, healthTargets,
+                null, Map.of(), clock, dryRun, maxRecentActions);
+    }
+
+    public WhitelistedActionExecutor(
+            String hostId,
+            ServiceWhitelist serviceWhitelist,
+            ActionWhitelist actionWhitelist,
+            CommandRunner commandRunner,
+            HealthChecker healthChecker,
+            List<HealthTarget> healthTargets,
+            PathCleaner pathCleaner,
+            Map<String, String> cleanPathDirectories,
             Clock clock,
             boolean dryRun,
             int maxRecentActions) {
@@ -74,6 +93,8 @@ public class WhitelistedActionExecutor implements ActionExecutor {
         this.commandRunner = Objects.requireNonNull(commandRunner, "commandRunner must not be null");
         this.healthChecker = healthChecker;
         this.healthTargets = healthTargets != null ? List.copyOf(healthTargets) : List.of();
+        this.pathCleaner = pathCleaner;
+        this.cleanPathDirectories = cleanPathDirectories != null ? Map.copyOf(cleanPathDirectories) : Map.of();
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
         this.dryRun = dryRun;
         this.maxRecentActions = maxRecentActions;
@@ -109,7 +130,7 @@ public class WhitelistedActionExecutor implements ActionExecutor {
             case WAIT -> executeWait(command);
             case DEEP_HEALTH_CHECK -> executeDeepHealthCheck(command);
             case START_SERVICE, RESTART_SERVICE -> executeSystemctl(command);
-            case CLEAN_PATH -> rejected(command, "CLEAN_PATH executor is not implemented yet");
+            case CLEAN_PATH -> executeCleanPath(command);
         };
 
         recordRecentResult(command.actionId(), result);
@@ -184,6 +205,67 @@ public class WhitelistedActionExecutor implements ActionExecutor {
                 command.actionId(), args, success ? "SUCCESS" : "FAILURE", durationMs);
 
         return new ActionResult(command.actionId(), success, summary, durationMs, clock.instant());
+    }
+
+    private ActionResult executeCleanPath(ActionCommand command) {
+        String service = command.targetService();
+        String configuredDir = cleanPathDirectories.get(service);
+        if (pathCleaner == null || configuredDir == null) {
+            return rejected(command, "No clean-paths configuration for service: " + service);
+        }
+
+        long startNanos = System.nanoTime();
+        CleanResult cleanResult = pathCleaner.clean(service, dryRun);
+        long durationMs = Math.max(0L, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
+
+        if (!cleanResult.success()) {
+            String reason = cleanResult.errorMessage() != null
+                    ? cleanResult.errorMessage()
+                    : "CLEAN_PATH failed for " + service;
+            log.warn("actionId={} service={} directory={} outcome=FAILURE reason={}",
+                    command.actionId(), service, configuredDir, reason);
+            return new ActionResult(command.actionId(), false, reason, durationMs, clock.instant());
+        }
+
+        String freed = formatBytes(cleanResult.bytesFreed());
+        String coreSummary = String.format(
+                Locale.ROOT,
+                "deleted %d files, freed %s, kept %d (recent)",
+                cleanResult.deleted(),
+                freed,
+                cleanResult.skippedRecent());
+        String summary = dryRun ? "DRY-RUN: " + coreSummary : coreSummary;
+
+        log.info("actionId={} service={} directory={} outcome={} deleted={} skippedRecent={} skippedNotRegular={} skippedNoMatch={} bytesFreed={}",
+                command.actionId(),
+                service,
+                configuredDir,
+                dryRun ? "DRY-RUN" : "SUCCESS",
+                cleanResult.deleted(),
+                cleanResult.skippedRecent(),
+                cleanResult.skippedNotRegular(),
+                cleanResult.skippedNoMatch(),
+                cleanResult.bytesFreed());
+
+        return new ActionResult(command.actionId(), true, summary, durationMs, clock.instant());
+    }
+
+    private static String formatBytes(long bytes) {
+        long kib = 1024L;
+        long mib = kib * 1024L;
+        if (bytes >= mib) {
+            if (bytes % mib == 0) {
+                return (bytes / mib) + " MiB";
+            }
+            return String.format(Locale.ROOT, "%.1f MiB", (double) bytes / mib);
+        }
+        if (bytes >= kib) {
+            if (bytes % kib == 0) {
+                return (bytes / kib) + " KiB";
+            }
+            return String.format(Locale.ROOT, "%.1f KiB", (double) bytes / kib);
+        }
+        return bytes + " B";
     }
 
     private synchronized ActionResult getRecentResult(String actionId) {

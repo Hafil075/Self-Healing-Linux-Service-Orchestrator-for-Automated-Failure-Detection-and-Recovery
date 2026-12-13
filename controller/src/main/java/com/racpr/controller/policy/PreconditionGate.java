@@ -2,12 +2,15 @@ package com.racpr.controller.policy;
 
 import com.racpr.common.model.ActionType;
 import com.racpr.common.model.ActiveState;
+import com.racpr.common.model.DiskUsage;
 import com.racpr.common.model.ServiceStatus;
+import com.racpr.controller.dependency.ServiceDefinition;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 /**
@@ -54,6 +57,42 @@ public class PreconditionGate implements SafetyGate {
                         + String.join(", ", nonActiveUpstreams) + " is not ACTIVE");
             }
             return GateResult.pass("All upstream dependencies of '" + target + "' are ACTIVE");
+        }
+
+        if (candidate.type() == ActionType.CLEAN_PATH) {
+            Optional<ServiceDefinition> maybeProfile = context.dependencyGraph().profileOf(target);
+            if (maybeProfile.isEmpty()
+                    || maybeProfile.get().diskMount() == null
+                    || maybeProfile.get().diskMount().isBlank()
+                    || maybeProfile.get().diskThresholdPercent() == null) {
+                return GateResult.fail("Cannot run CLEAN_PATH on '" + target
+                        + "': service profile has no diskMount configured");
+            }
+            String diskMount = maybeProfile.get().diskMount();
+            int threshold = maybeProfile.get().diskThresholdPercent();
+            List<DiskUsage> disks = context.snapshot().disks();
+            DiskUsage matched = null;
+            if (disks != null) {
+                for (DiskUsage disk : disks) {
+                    if (disk != null && diskMount.equals(disk.mountPoint())) {
+                        matched = disk;
+                        break;
+                    }
+                }
+            }
+            if (matched == null) {
+                return GateResult.fail("Cannot run CLEAN_PATH on '" + target
+                        + "': DISK_PRESSURE symptom is not present (no disk usage for mount '" + diskMount + "')");
+            }
+            if (matched.usedPercent() < threshold) {
+                return GateResult.fail(String.format(Locale.ROOT,
+                        "Cannot run CLEAN_PATH on '%s': DISK_PRESSURE symptom is not present "
+                                + "(mount '%s' is %.1f%% < threshold %d%%)",
+                        target, diskMount, matched.usedPercent(), threshold));
+            }
+            return GateResult.pass(String.format(Locale.ROOT,
+                    "DISK_PRESSURE symptom present for '%s' on mount '%s' (%.1f%% >= %d%%)",
+                    target, diskMount, matched.usedPercent(), threshold));
         }
 
         return GateResult.pass("Preconditions satisfied for " + candidate.type());

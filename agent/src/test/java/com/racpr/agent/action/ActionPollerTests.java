@@ -174,6 +174,59 @@ class ActionPollerTests {
         assertEquals("/api/v1/actions/act-2/result", posted.get(1).path());
     }
 
+    @Test
+    void sendsAgentTokenHeaderOnPendingGetAndResultPostOnlyWhenConfigured() throws Exception {
+        List<ActionCommand> pending = List.of(
+                new ActionCommand("act-tok", "vm-1", ActionType.START_SERVICE, "mysql", Duration.ofSeconds(10)));
+        List<String> getTokens = new CopyOnWriteArrayList<>();
+        List<String> postTokens = new CopyOnWriteArrayList<>();
+
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        serverExecutor = Executors.newCachedThreadPool();
+        server.setExecutor(serverExecutor);
+        String bodyJson = objectMapper.writeValueAsString(pending);
+
+        server.createContext("/", exchange -> {
+            String headerValue = exchange.getRequestHeaders().getFirst("X-Agent-Token");
+            String tokenMarker = headerValue != null ? headerValue : "<ABSENT>";
+            if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                getTokens.add(tokenMarker);
+                byte[] bytes = bodyJson.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, bytes.length);
+                try (OutputStream out = exchange.getResponseBody()) {
+                    out.write(bytes);
+                }
+            } else {
+                postTokens.add(tokenMarker);
+                try (InputStream in = exchange.getRequestBody()) {
+                    in.readAllBytes();
+                }
+                exchange.sendResponseHeaders(200, -1);
+                exchange.close();
+            }
+        });
+        server.start();
+
+        ActionExecutor executor = command -> new ActionResult(
+                command.actionId(), true, "ok", 5L, FINISHED_AT);
+
+        ActionPoller withToken = new ActionPoller(
+                RestClient.builder(), baseUrl(), "vm-1", executor, objectMapper, "poller-secret-99");
+        withToken.pollOnce();
+        assertEquals(List.of("poller-secret-99"), getTokens);
+        assertEquals(List.of("poller-secret-99"), postTokens);
+
+        getTokens.clear();
+        postTokens.clear();
+
+        ActionPoller withoutToken = new ActionPoller(
+                RestClient.builder(), baseUrl(), "vm-1", executor, objectMapper, "");
+        withoutToken.pollOnce();
+        assertEquals(List.of("<ABSENT>"), getTokens);
+        assertEquals(List.of("<ABSENT>"), postTokens);
+    }
+
     private void startServer(
             int getStatus,
             String getBody,

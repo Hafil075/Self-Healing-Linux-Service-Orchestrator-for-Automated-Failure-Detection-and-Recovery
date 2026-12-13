@@ -28,5 +28,6 @@ target/
 
 # Local secrets
 .env
+racpr-audit.jsonl
 
 .vscode/settings.json

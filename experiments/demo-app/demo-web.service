@@ -1,0 +1,17 @@
+[Unit]
+Description=RACPR Demo Web Application
+After=network.target
+
+[Service]
+Type=simple
+User=__DEMO_USER__
+Environment=PYTHONUNBUFFERED=1
+Environment=DEMO_HOST=127.0.0.1
+Environment=DEMO_PORT=8088
+Environment=DEMO_DB_SOCKET=/run/racpr-mariadb/mysqld.sock
+Environment=DEMO_LOG_DIR=/var/lib/racpr-demo/logs
+ExecStart=/usr/bin/python3 __DEMO_APP_DIR__/web.py
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

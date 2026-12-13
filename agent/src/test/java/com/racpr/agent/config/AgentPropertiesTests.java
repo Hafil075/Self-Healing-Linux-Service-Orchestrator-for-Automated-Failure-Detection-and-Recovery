@@ -165,6 +165,133 @@ class AgentPropertiesTests {
                 });
     }
 
+    @Test
+    void bindsValidCleanPathsAndRejectsUnsafeDirectoriesPatternsServicesAndAges() {
+        contextRunner
+                .withPropertyValues(
+                        "agent.host-id=vm-1",
+                        "agent.controller-url=http://localhost:8080",
+                        "agent.collect-interval-seconds=10",
+                        "agent.whitelist.services=apache2,mysql",
+                        "agent.whitelist.actions=START_SERVICE,CLEAN_PATH",
+                        "agent.clean-paths.apache2.directory=/var/log/apache2")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    AgentProperties props = context.getBean(AgentProperties.class);
+                    AgentProperties.CleanPathConfig cfg = props.getCleanPaths().get("apache2");
+                    assertThat(cfg.getDirectory()).isEqualTo("/var/log/apache2");
+                    assertThat(cfg.getPattern()).isEqualTo("*.log");
+                    assertThat(cfg.getMinAgeMinutes()).isEqualTo(60);
+                    assertThat(cfg.getMaxFiles()).isEqualTo(500);
+                });
+
+        for (String invalidDir : new String[]{"/", "/var", "var/log/apache2", "/var/log/../apache2", "/custom"}) {
+            contextRunner
+                    .withPropertyValues(
+                            "agent.host-id=vm-1",
+                            "agent.controller-url=http://localhost:8080",
+                            "agent.collect-interval-seconds=10",
+                            "agent.whitelist.services=apache2",
+                            "agent.whitelist.actions=START_SERVICE",
+                            "agent.clean-paths.apache2.directory=" + invalidDir)
+                    .run(context -> {
+                        assertThat(context).hasFailed();
+                        assertThat(context.getStartupFailure())
+                                .hasRootCauseInstanceOf(IllegalStateException.class)
+                                .rootCause()
+                                .hasMessageContaining("apache2");
+                    });
+        }
+
+        // Pattern containing '/'
+        contextRunner
+                .withPropertyValues(
+                        "agent.host-id=vm-1",
+                        "agent.controller-url=http://localhost:8080",
+                        "agent.collect-interval-seconds=10",
+                        "agent.whitelist.services=apache2",
+                        "agent.whitelist.actions=START_SERVICE",
+                        "agent.clean-paths.apache2.directory=/var/log/apache2",
+                        "agent.clean-paths.apache2.pattern=sub/*.log")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasRootCauseInstanceOf(IllegalStateException.class)
+                            .rootCause()
+                            .hasMessageContaining("apache2")
+                            .hasMessageContaining("separator");
+                });
+
+        // Service not on whitelist
+        contextRunner
+                .withPropertyValues(
+                        "agent.host-id=vm-1",
+                        "agent.controller-url=http://localhost:8080",
+                        "agent.collect-interval-seconds=10",
+                        "agent.whitelist.services=apache2",
+                        "agent.whitelist.actions=START_SERVICE",
+                        "agent.clean-paths.nginx.directory=/var/log/nginx")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasRootCauseInstanceOf(IllegalStateException.class)
+                            .rootCause()
+                            .hasMessageContaining("nginx")
+                            .hasMessageContaining("whitelist");
+                });
+
+        // min-age-minutes 0
+        contextRunner
+                .withPropertyValues(
+                        "agent.host-id=vm-1",
+                        "agent.controller-url=http://localhost:8080",
+                        "agent.collect-interval-seconds=10",
+                        "agent.whitelist.services=apache2",
+                        "agent.whitelist.actions=START_SERVICE",
+                        "agent.clean-paths.apache2.directory=/var/log/apache2",
+                        "agent.clean-paths.apache2.min-age-minutes=0")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasRootCauseInstanceOf(IllegalStateException.class)
+                            .rootCause()
+                            .hasMessageContaining("apache2")
+                            .hasMessageContaining("minAgeMinutes");
+                });
+    }
+
+    @Test
+    void bindsOptionalTokenAndExcludesSecretFromToString() {
+        contextRunner
+                .withPropertyValues(
+                        "agent.host-id=vm-1",
+                        "agent.controller-url=http://localhost:8080",
+                        "agent.token=super-secret-agent-token",
+                        "agent.collect-interval-seconds=10",
+                        "agent.whitelist.services=mysql",
+                        "agent.whitelist.actions=START_SERVICE")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    AgentProperties props = context.getBean(AgentProperties.class);
+                    assertThat(props.getToken()).isEqualTo("super-secret-agent-token");
+                    assertThat(props.toString()).doesNotContain("super-secret-agent-token");
+                });
+
+        contextRunner
+                .withPropertyValues(
+                        "agent.host-id=vm-1",
+                        "agent.controller-url=http://localhost:8080",
+                        "agent.token=   ",
+                        "agent.collect-interval-seconds=10",
+                        "agent.whitelist.services=mysql",
+                        "agent.whitelist.actions=START_SERVICE")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    AgentProperties props = context.getBean(AgentProperties.class);
+                    assertThat(props.getToken()).isBlank();
+                });
+    }
+
     @Configuration
     @EnableConfigurationProperties(AgentProperties.class)
     static class TestConfig {

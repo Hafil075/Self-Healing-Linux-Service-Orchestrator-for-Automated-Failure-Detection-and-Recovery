@@ -24,12 +24,29 @@ public class PolicyGuard {
     }
 
     public PolicyDecision evaluate(ActionCandidate candidate, IncidentContext context) {
+        return evaluateInternal(candidate, context, false);
+    }
+
+    /**
+     * Re-evaluates all safety gates except {@link PermissionGate} prior to executing a human-approved action.
+     */
+    public PolicyDecision evaluateWithoutPermissionGate(ActionCandidate candidate, IncidentContext context) {
+        return evaluateInternal(candidate, context, true);
+    }
+
+    private PolicyDecision evaluateInternal(
+            ActionCandidate candidate,
+            IncidentContext context,
+            boolean skipPermissionGate) {
         Objects.requireNonNull(candidate, "candidate must not be null");
         Objects.requireNonNull(context, "context must not be null");
 
         List<GateEvaluation> evaluations = new ArrayList<>(gates.size());
         boolean allPassed = true;
         for (SafetyGate gate : gates) {
+            if (skipPermissionGate && "PermissionGate".equals(gate.name())) {
+                continue;
+            }
             GateResult result = gate.evaluate(candidate, context);
             evaluations.add(new GateEvaluation(gate.name(), result));
             if (!result.passed()) {

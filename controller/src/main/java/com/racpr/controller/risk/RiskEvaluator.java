@@ -49,6 +49,21 @@ public class RiskEvaluator {
         return RecoveryOutcome.approved(approved);
     }
 
+    /**
+     * Ranks candidates that failed strictly for administrator approval using the standard risk formula.
+     */
+    public java.util.Optional<ScoredAction> selectBestApprovable(
+            List<PolicyDecision> decisions,
+            IncidentContext context) {
+        Objects.requireNonNull(decisions, "decisions must not be null");
+        Objects.requireNonNull(context, "context must not be null");
+
+        return decisions.stream()
+                .filter(PolicyDecision::isApprovable)
+                .map(decision -> score(decision.candidate(), context))
+                .min(Comparator.comparingDouble(ScoredAction::riskScore));
+    }
+
     private ScoredAction score(ActionCandidate candidate, IncidentContext context) {
         int downstreamCount = candidate.targetService() == null
                 ? 0

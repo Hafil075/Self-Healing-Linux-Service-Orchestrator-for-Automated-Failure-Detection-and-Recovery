@@ -24,9 +24,37 @@ load_config() {
     : "${TRIAL_TIMEOUT_SECONDS:?TRIAL_TIMEOUT_SECONDS must be set in config.env}"
     : "${STABLE_SECONDS:?STABLE_SECONDS must be set in config.env}"
     HOST_ID="${HOST_ID:-vm-1}"
+    DEMO_MOUNT="${DEMO_MOUNT:-/var/lib/racpr-demo}"
+    DEMO_LOG_DIR="${DEMO_LOG_DIR:-/var/lib/racpr-demo/logs}"
+    AGENT_DISK_PATH="${AGENT_DISK_PATH:-$DEMO_MOUNT}"
+    ADMIN_TOKEN="${ADMIN_TOKEN:-}"
+    PROFILE_NOTE="${PROFILE_NOTE:-}"
 
     validate_unit_format "$UNITS_DB"
     validate_unit_format "$UNIT_WEB"
+}
+
+validate_safe_demo_paths() {
+    local mount_path="${1:-$DEMO_MOUNT}"
+    local log_path="${2:-$DEMO_LOG_DIR}"
+    if [[ -z "$mount_path" || "$mount_path" != /* || "$mount_path" == "/" ]]; then
+        echo "ERROR: Invalid DEMO_MOUNT path '${mount_path}'." >&2
+        return 1
+    fi
+    if [[ -z "$log_path" || "$log_path" != /* || "$log_path" == "/" ]]; then
+        echo "ERROR: Invalid DEMO_LOG_DIR path '${log_path}'." >&2
+        return 1
+    fi
+    if [[ "$mount_path" == *".."* || "$log_path" == *".."* ]]; then
+        echo "ERROR: Paths must not contain '..': mount='${mount_path}', log='${log_path}'." >&2
+        return 1
+    fi
+    local norm_mount="${mount_path%/}"
+    local norm_log="${log_path%/}"
+    if [[ "$norm_log" != "${norm_mount}/"* ]]; then
+        echo "ERROR: DEMO_LOG_DIR ('${log_path}') must be strictly inside DEMO_MOUNT ('${mount_path}')." >&2
+        return 1
+    fi
 }
 
 validate_unit_format() {
@@ -119,10 +147,18 @@ restore_baseline() {
     wait_until_stable_ok "$TRIAL_TIMEOUT_SECONDS" "$STABLE_SECONDS"
 }
 
+controller_curl() {
+    if [[ -n "${ADMIN_TOKEN:-}" ]]; then
+        curl -H "X-Admin-Token: ${ADMIN_TOKEN}" "$@"
+    else
+        curl "$@"
+    fi
+}
+
 controller_incident_for_host() {
     local host_id="${1:-$HOST_ID}"
     local payload
-    if ! payload=$(curl -sf -m 3 "${CONTROLLER_URL}/api/v1/incidents"); then
+    if ! payload=$(controller_curl -sf -m 3 "${CONTROLLER_URL}/api/v1/incidents"); then
         return 1
     fi
     printf '%s' "$payload" | jq -c --arg h "$host_id" '[.[] | select(.hostId == $h)] | .[0] // empty'

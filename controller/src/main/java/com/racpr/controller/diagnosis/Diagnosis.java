@@ -16,7 +16,8 @@ public record Diagnosis(
         Confidence confidence,
         List<Symptom> symptoms,
         List<EvidenceItem> evidence,
-        String explanation) {
+        String explanation,
+        FailureClass failureClass) {
 
     public Diagnosis {
         Objects.requireNonNull(confidence, "confidence must not be null");
@@ -25,7 +26,22 @@ public record Diagnosis(
         if (explanation == null || explanation.isBlank()) {
             throw new IllegalArgumentException("explanation must not be blank");
         }
+        if (failureClass == null) {
+            failureClass = FailureClass.UNKNOWN;
+        }
         symptoms = List.copyOf(symptoms);
         evidence = List.copyOf(evidence);
+    }
+
+    /**
+     * Backward-compatible constructor defaulting {@code failureClass} to {@link FailureClass#UNKNOWN}.
+     */
+    public Diagnosis(
+            String likelyRootCause,
+            Confidence confidence,
+            List<Symptom> symptoms,
+            List<EvidenceItem> evidence,
+            String explanation) {
+        this(likelyRootCause, confidence, symptoms, evidence, explanation, FailureClass.UNKNOWN);
     }
 }

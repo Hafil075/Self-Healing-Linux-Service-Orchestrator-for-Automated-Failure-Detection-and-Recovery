@@ -27,7 +27,7 @@ public class ControllerConfig {
     public DependencyGraph dependencyGraph(
             DependencyConfigLoader loader,
             @Value("${racpr.dependencies.path:dependencies.yml}") String resourcePath) {
-        return loader.loadFromClasspath(resourcePath);
+        return loader.loadLocation(resourcePath);
     }
 
     @Bean(name = "incidentExecutor", destroyMethod = "shutdown")

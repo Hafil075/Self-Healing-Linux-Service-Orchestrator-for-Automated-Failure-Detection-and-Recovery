@@ -23,18 +23,29 @@ import java.util.concurrent.CancellationException;
  */
 public class RestTelemetrySender implements TelemetrySender {
 
+    public static final String AGENT_TOKEN_HEADER = "X-Agent-Token";
+
     private static final Logger log = LoggerFactory.getLogger(RestTelemetrySender.class);
     private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(3);
     private static final Duration DEFAULT_READ_TIMEOUT = Duration.ofSeconds(5);
 
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
+    private final String agentToken;
 
     public RestTelemetrySender(
             RestClient.Builder restClientBuilder,
             String controllerUrl,
             ObjectMapper objectMapper) {
-        this(restClientBuilder, controllerUrl, objectMapper, DEFAULT_CONNECT_TIMEOUT, DEFAULT_READ_TIMEOUT);
+        this(restClientBuilder, controllerUrl, objectMapper, DEFAULT_CONNECT_TIMEOUT, DEFAULT_READ_TIMEOUT, null);
+    }
+
+    public RestTelemetrySender(
+            RestClient.Builder restClientBuilder,
+            String controllerUrl,
+            ObjectMapper objectMapper,
+            String agentToken) {
+        this(restClientBuilder, controllerUrl, objectMapper, DEFAULT_CONNECT_TIMEOUT, DEFAULT_READ_TIMEOUT, agentToken);
     }
 
     public RestTelemetrySender(
@@ -43,6 +54,16 @@ public class RestTelemetrySender implements TelemetrySender {
             ObjectMapper objectMapper,
             Duration connectTimeout,
             Duration readTimeout) {
+        this(restClientBuilder, controllerUrl, objectMapper, connectTimeout, readTimeout, null);
+    }
+
+    public RestTelemetrySender(
+            RestClient.Builder restClientBuilder,
+            String controllerUrl,
+            ObjectMapper objectMapper,
+            Duration connectTimeout,
+            Duration readTimeout,
+            String agentToken) {
         Objects.requireNonNull(restClientBuilder, "restClientBuilder must not be null");
         if (controllerUrl == null || controllerUrl.isBlank()) {
             throw new IllegalArgumentException("controllerUrl must not be blank");
@@ -50,6 +71,7 @@ public class RestTelemetrySender implements TelemetrySender {
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         Objects.requireNonNull(connectTimeout, "connectTimeout must not be null");
         Objects.requireNonNull(readTimeout, "readTimeout must not be null");
+        this.agentToken = (agentToken != null && !agentToken.isBlank()) ? agentToken : null;
 
         HttpClient httpClient = HttpClient.newBuilder()
                 .connectTimeout(connectTimeout)
@@ -82,6 +104,11 @@ public class RestTelemetrySender implements TelemetrySender {
         try {
             restClient.post()
                     .uri("/api/v1/telemetry")
+                    .headers(headers -> {
+                        if (agentToken != null) {
+                            headers.set(AGENT_TOKEN_HEADER, agentToken);
+                        }
+                    })
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(jsonPayload)
                     .retrieve()

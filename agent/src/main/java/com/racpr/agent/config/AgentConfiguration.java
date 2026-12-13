@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.racpr.agent.action.ActionExecutor;
 import com.racpr.agent.action.ActionPoller;
 import com.racpr.agent.action.ActionWhitelist;
+import com.racpr.agent.action.FilesystemPathCleaner;
+import com.racpr.agent.action.PathCleaner;
 import com.racpr.agent.action.WhitelistedActionExecutor;
 import com.racpr.agent.collect.DiskUsageCollector;
 import com.racpr.agent.collect.FileStoreDiskUsageCollector;
@@ -74,7 +76,11 @@ public class AgentConfiguration {
             RestClient.Builder restClientBuilder,
             AgentProperties properties,
             ObjectMapper objectMapper) {
-        return new RestTelemetrySender(restClientBuilder, properties.getControllerUrl(), objectMapper);
+        return new RestTelemetrySender(
+                restClientBuilder,
+                properties.getControllerUrl(),
+                objectMapper,
+                properties.getToken());
     }
 
     @Bean
@@ -109,12 +115,18 @@ public class AgentConfiguration {
     }
 
     @Bean
+    public PathCleaner pathCleaner(AgentProperties properties, Clock clock) {
+        return new FilesystemPathCleaner(properties.getCleanPaths(), clock);
+    }
+
+    @Bean
     public ActionExecutor actionExecutor(
             AgentProperties properties,
             ServiceWhitelist serviceWhitelist,
             ActionWhitelist actionWhitelist,
             CommandRunner commandRunner,
             HealthChecker healthChecker,
+            PathCleaner pathCleaner,
             Clock clock) {
         boolean dryRun = properties.getActions().isDryRun();
         String message = dryRunStartupMessage(dryRun);
@@ -130,6 +142,8 @@ public class AgentConfiguration {
                 commandRunner,
                 healthChecker,
                 properties.toHealthTargets(),
+                pathCleaner,
+                properties.cleanPathDirectories(),
                 clock,
                 dryRun,
                 WhitelistedActionExecutor.DEFAULT_MAX_RECENT_ACTIONS);
@@ -152,6 +166,7 @@ public class AgentConfiguration {
                 properties.getControllerUrl(),
                 properties.getHostId(),
                 actionExecutor,
-                objectMapper);
+                objectMapper,
+                properties.getToken());
     }
 }

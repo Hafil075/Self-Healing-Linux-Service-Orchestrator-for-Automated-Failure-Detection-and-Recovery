@@ -5,6 +5,7 @@ import com.racpr.common.model.ActiveState;
 import com.racpr.common.model.ServiceStatus;
 import com.racpr.controller.detection.Symptom;
 import com.racpr.controller.diagnosis.Diagnosis;
+import com.racpr.controller.diagnosis.FailureClass;
 import com.racpr.controller.policy.ActionCandidate;
 import com.racpr.controller.policy.IncidentContext;
 import org.springframework.stereotype.Component;
@@ -29,6 +30,29 @@ public class ActionCandidateGenerator {
 
         String hostId = context.snapshot().hostId();
         String rootCause = diagnosis.likelyRootCause();
+
+        if (diagnosis.failureClass() == FailureClass.HANG) {
+            return List.of(new ActionCandidate(
+                    hostId,
+                    ActionType.RESTART_SERVICE,
+                    rootCause,
+                    "Service '" + rootCause + "' is likely hung"));
+        }
+
+        if (diagnosis.failureClass() == FailureClass.DISK_PRESSURE) {
+            boolean allowed = context.dependencyGraph().allowedActionsOf(rootCause)
+                    .map(actions -> actions.contains(ActionType.CLEAN_PATH))
+                    .orElse(true);
+            if (!allowed) {
+                return List.of();
+            }
+            return List.of(new ActionCandidate(
+                    hostId,
+                    ActionType.CLEAN_PATH,
+                    rootCause,
+                    "Disk pressure detected for service '" + rootCause + "'"));
+        }
+
         Map<CandidateKey, ActionCandidate> deduplicated = new LinkedHashMap<>();
 
         Optional<ServiceStatus> rootCauseStatus = context.serviceStatus(rootCause);

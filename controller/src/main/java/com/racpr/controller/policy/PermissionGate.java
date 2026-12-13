@@ -40,13 +40,13 @@ public class PermissionGate implements SafetyGate {
                 case NEVER -> GateResult.fail(
                         "Action type RESTART_SERVICE refused: profile forbids restart for '"
                                 + candidate.targetService() + "'");
-                case APPROVAL -> GateResult.fail(
+                case APPROVAL -> GateResult.approvalRequired(
                         "Action type " + candidate.type() + " requires administrator approval");
             };
         }
         if (policy.getAutoApprove().contains(candidate.type())) {
             return GateResult.pass("Action type " + candidate.type() + " is auto-approved");
         }
-        return GateResult.fail("Action type " + candidate.type() + " requires administrator approval");
+        return GateResult.approvalRequired("Action type " + candidate.type() + " requires administrator approval");
     }
 }

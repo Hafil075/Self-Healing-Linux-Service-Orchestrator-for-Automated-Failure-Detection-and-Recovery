@@ -6,6 +6,7 @@ package com.racpr.controller.incident;
 public enum IncidentStatus {
     OPEN,
     DIAGNOSED,
+    PENDING_APPROVAL,
     ACTION_APPROVED,
     ACTION_EXECUTED,
     VERIFYING,

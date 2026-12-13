@@ -1,12 +1,16 @@
 package com.racpr.controller.verification;
 
 import com.racpr.common.model.ActionCommand;
+import com.racpr.common.model.ActionType;
 import com.racpr.common.model.ActiveState;
+import com.racpr.common.model.DiskUsage;
 import com.racpr.common.model.HealthCheckResult;
 import com.racpr.common.model.ServiceStatus;
 import com.racpr.common.model.TelemetrySnapshot;
 import com.racpr.controller.config.PolicyProperties;
 import com.racpr.controller.dependency.DependencyGraph;
+import com.racpr.controller.dependency.ServiceDefinition;
+import com.racpr.controller.diagnosis.FailureClass;
 import com.racpr.controller.incident.Incident;
 import com.racpr.controller.policy.ReversibilityGate;
 import org.springframework.stereotype.Component;
@@ -16,6 +20,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -42,14 +47,25 @@ public class VerificationManager {
             ActionCommand executedAction,
             Set<String> relatedHealthTargets,
             Instant actionResultAt) {
+        startVerification(incidentId, executedAction, relatedHealthTargets, actionResultAt, FailureClass.UNKNOWN);
+    }
+
+    public void startVerification(
+            String incidentId,
+            ActionCommand executedAction,
+            Set<String> relatedHealthTargets,
+            Instant actionResultAt,
+            FailureClass failureClass) {
         Objects.requireNonNull(incidentId, "incidentId must not be null");
         Objects.requireNonNull(executedAction, "executedAction must not be null");
         Objects.requireNonNull(relatedHealthTargets, "relatedHealthTargets must not be null");
         Instant startedAt = actionResultAt != null ? actionResultAt : clock.instant();
+        FailureClass resolvedClass = failureClass != null ? failureClass : FailureClass.UNKNOWN;
         sessions.put(incidentId, new VerificationSession(
                 executedAction,
                 Set.copyOf(relatedHealthTargets),
-                startedAt));
+                startedAt,
+                resolvedClass));
     }
 
     public VerificationOutcome evaluate(
@@ -78,8 +94,11 @@ public class VerificationManager {
                 dependencyGraph.healthTargetOf(incident.rootCause()).ifPresent(targets::add);
             }
 
+            boolean isDiskPressure = session.failureClass() == FailureClass.DISK_PRESSURE
+                    || session.executedAction().type() == ActionType.CLEAN_PATH;
             boolean healthy = isRootCauseActive(incident.rootCause(), snapshot)
-                    && areAllTargetsHealthy(targets, snapshot);
+                    && areAllTargetsHealthy(targets, snapshot)
+                    && (!isDiskPressure || isDiskBelowThreshold(incident.rootCause(), snapshot, dependencyGraph));
 
             if (healthy) {
                 if (session.conditionFirstTrueAt == null) {
@@ -182,19 +201,45 @@ public class VerificationManager {
         return true;
     }
 
+    private boolean isDiskBelowThreshold(
+            String rootCause,
+            TelemetrySnapshot snapshot,
+            DependencyGraph dependencyGraph) {
+        if (rootCause == null || snapshot.disks() == null) {
+            return false;
+        }
+        Optional<ServiceDefinition> maybeDef = dependencyGraph.profileOf(rootCause);
+        if (maybeDef.isEmpty()
+                || maybeDef.get().diskMount() == null
+                || maybeDef.get().diskThresholdPercent() == null) {
+            return false;
+        }
+        String diskMount = maybeDef.get().diskMount();
+        int threshold = maybeDef.get().diskThresholdPercent();
+        for (DiskUsage disk : snapshot.disks()) {
+            if (disk != null && diskMount.equals(disk.mountPoint())) {
+                return disk.usedPercent() < threshold;
+            }
+        }
+        return false;
+    }
+
     private static final class VerificationSession {
         private final ActionCommand executedAction;
         private final Set<String> relatedHealthTargets;
         private final Instant actionResultAt;
+        private final FailureClass failureClass;
         private Instant conditionFirstTrueAt;
 
         private VerificationSession(
                 ActionCommand executedAction,
                 Set<String> relatedHealthTargets,
-                Instant actionResultAt) {
+                Instant actionResultAt,
+                FailureClass failureClass) {
             this.executedAction = executedAction;
             this.relatedHealthTargets = relatedHealthTargets;
             this.actionResultAt = actionResultAt;
+            this.failureClass = failureClass;
         }
 
         private ActionCommand executedAction() {
@@ -203,6 +248,10 @@ public class VerificationManager {
 
         private Set<String> relatedHealthTargets() {
             return relatedHealthTargets;
+        }
+
+        private FailureClass failureClass() {
+            return failureClass;
         }
     }
 }

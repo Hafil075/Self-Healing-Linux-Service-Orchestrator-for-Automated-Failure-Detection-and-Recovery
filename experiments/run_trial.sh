@@ -6,7 +6,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 
 usage() {
-    echo "Usage: $0 <F1_web_crash|F3_db_down> <B2_systemd|B3_threshold|B4_racpr> <trial_no> [--dry-print]" >&2
+    echo "Usage: $0 <F1_web_crash|F2_hang|F3_db_down|F9_disk> <B2_systemd|B3_threshold|B4_racpr> <trial_no> [--dry-print]" >&2
     exit 1
 }
 
@@ -28,9 +28,12 @@ if [[ $# -eq 4 ]]; then
 fi
 
 case "$SCENARIO" in
-    F1_web_crash|F3_db_down) ;;
+    F1_web_crash) INJECTOR_SCRIPT="${EXPERIMENTS_DIR}/injectors/crash.sh" ;;
+    F2_hang)      INJECTOR_SCRIPT="${EXPERIMENTS_DIR}/injectors/hang.sh" ;;
+    F3_db_down)   INJECTOR_SCRIPT="${EXPERIMENTS_DIR}/injectors/db_down.sh" ;;
+    F9_disk)      INJECTOR_SCRIPT="${EXPERIMENTS_DIR}/injectors/disk_fill.sh" ;;
     *)
-        echo "ERROR: Unknown scenario '${SCENARIO}'. Expected F1_web_crash or F3_db_down." >&2
+        echo "ERROR: Unknown scenario '${SCENARIO}'. Expected F1_web_crash, F2_hang, F3_db_down, or F9_disk." >&2
         exit 1
         ;;
 esac
@@ -51,13 +54,8 @@ fi
 load_config "$DRY_PRINT"
 validate_unit "$UNITS_DB"
 validate_unit "$UNIT_WEB"
-
-if [[ "$SCENARIO" == "F1_web_crash" ]]; then
-    OTHER_UNIT="$UNITS_DB"
-    INJECT_CMD=(sudo systemctl kill -s SIGKILL "$UNIT_WEB")
-else
-    OTHER_UNIT="$UNIT_WEB"
-    INJECT_CMD=(sudo systemctl stop "$UNITS_DB")
+if [[ "$SCENARIO" == "F9_disk" ]]; then
+    validate_safe_demo_paths "$DEMO_MOUNT" "$DEMO_LOG_DIR"
 fi
 
 DROPIN_DIR="/etc/systemd/system/${UNIT_WEB}.service.d"
@@ -66,14 +64,19 @@ RESULTS_DIR="${EXPERIMENTS_DIR}/results"
 RAW_DIR="${RESULTS_DIR}/raw"
 RAW_PROBE_FILE="${RAW_DIR}/${SCENARIO}_${APPROACH}_${TRIAL_NO}.csv"
 CSV_FILE="${RESULTS_DIR}/${SCENARIO}_${APPROACH}.csv"
-CSV_HEADER="trial,scenario,approach,t_inject_ms,recovered,ttr_ms,downtime_ms,detect_ms,resolved_ms,unnecessary_restarts,final_incident_status,notes"
+CSV_HEADER="trial,scenario,approach,t_inject_ms,recovered,ttr_ms,downtime_ms,detect_ms,resolved_ms,unnecessary_restarts,final_incident_status,notes,failure_class,approvals_needed"
 
 if [[ "$DRY_PRINT" == "true" ]]; then
+    token_note="omitted (ADMIN_TOKEN unset)"
+    if [[ -n "${ADMIN_TOKEN:-}" ]]; then
+        token_note="enabled (-H 'X-Admin-Token: <redacted>')"
+    fi
     cat <<EOF
 [DRY-PRINT] Trial ${TRIAL_NO}: scenario=${SCENARIO}, approach=${APPROACH}
-[DRY-PRINT] Config: UNITS_DB=${UNITS_DB}, UNIT_WEB=${UNIT_WEB}, PROBE_URL=${PROBE_URL}, CONTROLLER_URL=${CONTROLLER_URL}, HOST_ID=${HOST_ID}, TRIAL_TIMEOUT_SECONDS=${TRIAL_TIMEOUT_SECONDS}, STABLE_SECONDS=${STABLE_SECONDS}
+[DRY-PRINT] Config: UNITS_DB=${UNITS_DB}, UNIT_WEB=${UNIT_WEB}, PROBE_URL=${PROBE_URL}, CONTROLLER_URL=${CONTROLLER_URL}, HOST_ID=${HOST_ID}, TRIAL_TIMEOUT_SECONDS=${TRIAL_TIMEOUT_SECONDS}, STABLE_SECONDS=${STABLE_SECONDS}, DEMO_MOUNT=${DEMO_MOUNT}, DEMO_LOG_DIR=${DEMO_LOG_DIR}, AGENT_DISK_PATH=${AGENT_DISK_PATH}
+[DRY-PRINT] Admin auth header: ${token_note}
 [DRY-PRINT] Safety guards required on live run: RACPR_EXPERIMENT_OK=yes and sudo -n true
-[DRY-PRINT] Step 1 (baseline): sudo systemctl start ${UNITS_DB} && sudo systemctl start ${UNIT_WEB} && wait_until_stable_ok ${TRIAL_TIMEOUT_SECONDS} ${STABLE_SECONDS}
+[DRY-PRINT] Step 1 (baseline): $("$INJECTOR_SCRIPT" restore --dry-print)
 EOF
     case "$APPROACH" in
         B2_systemd)
@@ -83,17 +86,22 @@ EOF
             echo "[DRY-PRINT] Step 2 (B3_threshold setup): ${EXPERIMENTS_DIR}/baselines/threshold_restart.sh ${PROBE_URL} ${UNIT_WEB} <tmp_threshold_log> &"
             ;;
         B4_racpr)
-            echo "[DRY-PRINT] Step 2 (B4_racpr preflight): curl -sf -m 3 ${CONTROLLER_URL}/api/v1/incidents | jq -e 'type == \"array\"' (verify controller running and no open incident for host ${HOST_ID})"
+            echo "[DRY-PRINT] Step 2 (B4_racpr preflight): controller_curl -sf -m 3 ${CONTROLLER_URL}/api/v1/incidents | jq -e 'type == \"array\"' (verify controller running and no open incident for host ${HOST_ID})"
             ;;
     esac
+    if [[ "$SCENARIO" == "F1_web_crash" || "$SCENARIO" == "F2_hang" ]]; then
+        unnecessary_desc="journalctl '^Started ' on ${UNIT_WEB} minus 1 restoring restart"
+    else
+        unnecessary_desc="every restart of ${UNIT_WEB} from journalctl '^Started ' (and threshold log for B3)"
+    fi
     cat <<EOF
 [DRY-PRINT] Step 3 (probe): mkdir -p ${RAW_DIR} && ${EXPERIMENTS_DIR}/probe.sh ${PROBE_URL} ${RAW_PROBE_FILE} 0.5 &
-[DRY-PRINT] Step 4 (inject fault): t_inject_ms=\$(now_ms); ${INJECT_CMD[*]}
+[DRY-PRINT] Step 4 (inject fault): t_inject_ms=\$(now_ms); $("$INJECTOR_SCRIPT" inject --dry-print)
 [DRY-PRINT] Step 5 (wait recovery): wait_until_stable_ok ${TRIAL_TIMEOUT_SECONDS} ${STABLE_SECONDS}
 [DRY-PRINT] Step 6 (stop helpers): kill <probe_pid> [threshold_pid]; remove ${DROPIN_FILE} if B2_systemd
-[DRY-PRINT] Step 7 (metrics): compute_recovery ${RAW_PROBE_FILE} <t_inject_ms> ${STABLE_SECONDS}; count restarts on non-fault unit ${OTHER_UNIT} via journalctl --since @<t_inject_s> -u ${OTHER_UNIT}; for B4_racpr poll ${CONTROLLER_URL}/api/v1/incidents every 1s up to 60s for RESOLVED/ESCALATED and compute detect_ms and resolved_ms
-[DRY-PRINT] Step 8 (restore baseline): sudo systemctl start ${UNITS_DB} && sudo systemctl start ${UNIT_WEB} && wait_until_stable_ok ${TRIAL_TIMEOUT_SECONDS} ${STABLE_SECONDS}
-[DRY-PRINT] Step 9 (append CSV): append row to ${CSV_FILE}
+[DRY-PRINT] Step 7 (metrics): compute_recovery ${RAW_PROBE_FILE} <t_inject_ms> ${STABLE_SECONDS}; unnecessary_restarts = ${unnecessary_desc}; for B4_racpr poll ${CONTROLLER_URL}/api/v1/incidents every 1s up to 60s for RESOLVED/ESCALATED and compute detect_ms, resolved_ms, failure_class, approvals_needed
+[DRY-PRINT] Step 8 (restore baseline): $("$INJECTOR_SCRIPT" restore --dry-print)
+[DRY-PRINT] Step 9 (append CSV): append 14-column row to ${CSV_FILE}
 EOF
     exit 0
 fi
@@ -136,7 +144,7 @@ cleanup() {
     stop_helpers
     remove_b2_dropin
     if [[ "$BASELINE_RESTORED" != "true" ]]; then
-        restore_baseline || true
+        "$INJECTOR_SCRIPT" restore || true
     fi
     rm -rf "$TMP_DIR"
     exit "$exit_code"
@@ -144,7 +152,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 # Step 1: Restore clean baseline before starting the trial.
-restore_baseline
+"$INJECTOR_SCRIPT" restore
 
 # Step 2: Approach setup / preflight checks.
 PRE_INCIDENT_IDS_JSON="[]"
@@ -160,7 +168,7 @@ case "$APPROACH" in
         THRESHOLD_PID=$!
         ;;
     B4_racpr)
-        incidents_json=$(curl -sf -m 3 "${CONTROLLER_URL}/api/v1/incidents") || {
+        incidents_json=$(controller_curl -sf -m 3 "${CONTROLLER_URL}/api/v1/incidents") || {
             echo "ERROR: Controller API unreachable at ${CONTROLLER_URL}/api/v1/incidents; aborting." >&2
             exit 1
         }
@@ -187,7 +195,7 @@ sleep 0.6
 # Step 4: Record t_inject and inject fault.
 t_inject_ms=$(now_ms)
 t_inject_sec=$(( t_inject_ms / 1000 ))
-"${INJECT_CMD[@]}"
+"$INJECTOR_SCRIPT" inject
 
 # Step 5: Wait until stable 200 or timeout.
 wait_note=""
@@ -211,38 +219,56 @@ if [[ -n "${probe_notes:-}" ]]; then
     notes="${notes:+${notes};}${probe_notes}"
 fi
 
-# Measure unnecessary restarts BEFORE restore_baseline runs.
-unnecessary_restarts="NA"
+# Measure web-unit restarts BEFORE final baseline restore runs.
+web_restarts="NA"
 journal_count=""
-if journal_out=$(journalctl --since "@${t_inject_sec}" -u "$OTHER_UNIT" -o cat 2>/dev/null); then
-    journal_count=$(printf '%s\n' "$journal_out" | grep -cE '^(Stopping )' || true)
+if journal_out=$(journalctl --since "@${t_inject_sec}" -u "$UNIT_WEB" -o cat 2>/dev/null); then
+    journal_count=$(printf '%s\n' "$journal_out" | grep -cE '^Started ' || true)
 fi
 
 threshold_count=""
-if [[ "$APPROACH" == "B3_threshold" && "$OTHER_UNIT" == "$UNIT_WEB" && -f "$THRESHOLD_LOG" ]]; then
+if [[ "$APPROACH" == "B3_threshold" && -f "$THRESHOLD_LOG" ]]; then
     threshold_count=$(wc -l < "$THRESHOLD_LOG" | tr -d '[:space:]')
 fi
 
 if [[ -n "$journal_count" && -n "$threshold_count" ]]; then
     if (( threshold_count > journal_count )); then
-        unnecessary_restarts="$threshold_count"
+        web_restarts="$threshold_count"
     else
-        unnecessary_restarts="$journal_count"
+        web_restarts="$journal_count"
     fi
 elif [[ -n "$journal_count" ]]; then
-    unnecessary_restarts="$journal_count"
+    web_restarts="$journal_count"
 elif [[ -n "$threshold_count" ]]; then
-    unnecessary_restarts="$threshold_count"
+    web_restarts="$threshold_count"
+fi
+
+unnecessary_restarts="NA"
+if [[ "$web_restarts" != "NA" ]]; then
+    case "$SCENARIO" in
+        F1_web_crash|F2_hang)
+            if (( web_restarts > 0 )); then
+                unnecessary_restarts=$(( web_restarts - 1 ))
+            else
+                unnecessary_restarts=0
+            fi
+            ;;
+        F3_db_down|F9_disk)
+            unnecessary_restarts="$web_restarts"
+            ;;
+    esac
 fi
 
 detect_ms="NA"
 resolved_ms="NA"
 final_incident_status="NA"
+failure_class="NA"
+approvals_needed="NA"
 if [[ "$APPROACH" == "B4_racpr" ]]; then
     trial_incident=""
     poll_error="false"
     for (( poll_i = 0; poll_i < 60; poll_i++ )); do
-        if post_incidents=$(curl -sf -m 3 "${CONTROLLER_URL}/api/v1/incidents"); then
+        if post_incidents=$(controller_curl -sf -m 3 "${CONTROLLER_URL}/api/v1/incidents"); then
             candidate=$(printf '%s' "$post_incidents" | jq -c \
                 --arg h "$HOST_ID" \
                 --argjson prev "$PRE_INCIDENT_IDS_JSON" \
@@ -270,6 +296,20 @@ if [[ "$APPROACH" == "B4_racpr" ]]; then
             detect_ms=$(( opened_ms - t_inject_ms ))
         fi
 
+        diag_detail=$(printf '%s' "$trial_incident" | jq -r '[.events[]? | select(.type == "DIAGNOSIS_RECORDED") | .detail] | last // empty')
+        if [[ "$diag_detail" =~ failureClass=([A-Z_]+) ]]; then
+            failure_class="${BASH_REMATCH[1]}"
+        fi
+
+        approval_count=$(printf '%s' "$trial_incident" | jq \
+            '[.events[]? | select((.type == "GATE_EVALUATED" and (.detail | contains("requires administrator approval"))) or .type == "APPROVAL_REQUESTED")] | length')
+        inc_curr_status=$(printf '%s' "$trial_incident" | jq -r '.status // empty')
+        if (( approval_count > 0 )) || [[ "$inc_curr_status" == "PENDING_APPROVAL" ]]; then
+            approvals_needed=1
+        else
+            approvals_needed=0
+        fi
+
         if [[ "$final_incident_status" == "RESOLVED" || "$final_incident_status" == "ESCALATED" ]]; then
             closed_at=$(printf '%s' "$trial_incident" | jq -r '.closedAt // empty')
             closed_ms=$(iso_to_ms "$closed_at")
@@ -287,7 +327,7 @@ if [[ "$APPROACH" == "B4_racpr" ]]; then
 fi
 
 # Step 8: Restore baseline before exiting.
-restore_baseline
+"$INJECTOR_SCRIPT" restore
 BASELINE_RESTORED="true"
 
 # Step 9: Append one CSV row.
@@ -295,7 +335,7 @@ mkdir -p "$RESULTS_DIR"
 if [[ ! -s "$CSV_FILE" ]]; then
     printf '%s\n' "$CSV_HEADER" > "$CSV_FILE"
 fi
-printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
+printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
     "$TRIAL_NO" \
     "$SCENARIO" \
     "$APPROACH" \
@@ -307,4 +347,6 @@ printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
     "$resolved_ms" \
     "$unnecessary_restarts" \
     "$final_incident_status" \
-    "$notes" >> "$CSV_FILE"
+    "$notes" \
+    "$failure_class" \
+    "$approvals_needed" >> "$CSV_FILE"

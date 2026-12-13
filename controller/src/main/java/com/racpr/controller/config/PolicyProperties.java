@@ -22,6 +22,8 @@ public class PolicyProperties {
     private RiskWeights riskWeights = new RiskWeights();
     private Verification verification = new Verification();
     private IncidentPolicy incident = new IncidentPolicy();
+    private Hang hang = new Hang();
+    private Approval approval = new Approval();
 
     @PostConstruct
     public void validate() {
@@ -67,6 +69,18 @@ public class PolicyProperties {
         }
         if (incident.getClearSnapshots() <= 0) {
             throw new IllegalStateException("policy.incident.clearSnapshots must be positive");
+        }
+        if (hang == null) {
+            throw new IllegalStateException("policy.hang must not be null");
+        }
+        if (hang.getConsecutiveSnapshots() < 1) {
+            throw new IllegalStateException("policy.hang.consecutiveSnapshots must be >= 1");
+        }
+        if (approval == null) {
+            throw new IllegalStateException("policy.approval must not be null");
+        }
+        if (approval.getTimeoutMinutes() < 1) {
+            throw new IllegalStateException("policy.approval.timeoutMinutes must be >= 1");
         }
     }
 
@@ -140,6 +154,22 @@ public class PolicyProperties {
 
     public void setIncident(IncidentPolicy incident) {
         this.incident = incident;
+    }
+
+    public Hang getHang() {
+        return hang;
+    }
+
+    public void setHang(Hang hang) {
+        this.hang = hang;
+    }
+
+    public Approval getApproval() {
+        return approval;
+    }
+
+    public void setApproval(Approval approval) {
+        this.approval = approval;
     }
 
     public static class Whitelist {
@@ -253,6 +283,30 @@ public class PolicyProperties {
 
         public void setClearSnapshots(int clearSnapshots) {
             this.clearSnapshots = clearSnapshots;
+        }
+    }
+
+    public static class Hang {
+        private int consecutiveSnapshots = 3;
+
+        public int getConsecutiveSnapshots() {
+            return consecutiveSnapshots;
+        }
+
+        public void setConsecutiveSnapshots(int consecutiveSnapshots) {
+            this.consecutiveSnapshots = consecutiveSnapshots;
+        }
+    }
+
+    public static class Approval {
+        private long timeoutMinutes = 30;
+
+        public long getTimeoutMinutes() {
+            return timeoutMinutes;
+        }
+
+        public void setTimeoutMinutes(long timeoutMinutes) {
+            this.timeoutMinutes = timeoutMinutes;
         }
     }
 }

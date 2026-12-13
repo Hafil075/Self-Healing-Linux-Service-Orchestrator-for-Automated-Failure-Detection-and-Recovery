@@ -20,11 +20,13 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -120,6 +122,46 @@ class RestTelemetrySenderTests {
                 Duration.ofMillis(100));
 
         assertEquals(SendOutcome.UNREACHABLE, sender.send(sampleSnapshot()));
+    }
+
+    @Test
+    void sendsAgentTokenHeaderWhenConfiguredAndOmitsWhenBlank() throws IOException {
+        AtomicReference<List<String>> receivedTokenHeader = new AtomicReference<>();
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        serverExecutor = Executors.newCachedThreadPool();
+        server.setExecutor(serverExecutor);
+        server.createContext("/", exchange -> {
+            List<String> values = exchange.getRequestHeaders().get("X-Agent-Token");
+            receivedTokenHeader.set(values);
+            try (InputStream in = exchange.getRequestBody()) {
+                in.readAllBytes();
+            }
+            try (exchange) {
+                exchange.sendResponseHeaders(202, -1);
+            }
+        });
+        server.start();
+
+        RestTelemetrySender withToken = new RestTelemetrySender(
+                org.springframework.web.client.RestClient.builder(),
+                baseUrl(),
+                objectMapper,
+                Duration.ofSeconds(1),
+                Duration.ofSeconds(1),
+                "agent-secret-42");
+        assertEquals(SendOutcome.SENT, withToken.send(sampleSnapshot()));
+        assertEquals(List.of("agent-secret-42"), receivedTokenHeader.get());
+
+        receivedTokenHeader.set(List.of("sentinel"));
+        RestTelemetrySender blankToken = new RestTelemetrySender(
+                org.springframework.web.client.RestClient.builder(),
+                baseUrl(),
+                objectMapper,
+                Duration.ofSeconds(1),
+                Duration.ofSeconds(1),
+                "   ");
+        assertEquals(SendOutcome.SENT, blankToken.send(sampleSnapshot()));
+        assertFalse(receivedTokenHeader.get() != null && !receivedTokenHeader.get().isEmpty());
     }
 
     private void startServer(

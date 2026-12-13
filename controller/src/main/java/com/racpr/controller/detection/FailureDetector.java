@@ -1,17 +1,20 @@
 package com.racpr.controller.detection;
 
 import com.racpr.common.model.ActiveState;
+import com.racpr.common.model.DiskUsage;
 import com.racpr.common.model.HealthCheckResult;
 import com.racpr.common.model.ServiceStatus;
 import com.racpr.common.model.TelemetrySnapshot;
 import com.racpr.controller.dependency.DependencyGraph;
 import com.racpr.controller.dependency.HealthTargetDefinition;
+import com.racpr.controller.dependency.ServiceDefinition;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -58,6 +61,7 @@ public class FailureDetector {
         List<Symptom> symptoms = new ArrayList<>();
         detectUnhealthyHealthChecks(current, graph, symptoms);
         detectFailingServices(current, graph, symptoms);
+        detectDiskPressure(current, graph, symptoms);
         if (previous != null) {
             detectRestartCountIncreases(current, previous, graph, symptoms);
         }
@@ -146,6 +150,43 @@ public class FailureDetector {
                         healthTarget,
                         "Service '" + curr.serviceName() + "' restart count increased from "
                                 + prev.restartCount() + " to " + curr.restartCount()));
+            }
+        }
+    }
+
+    private void detectDiskPressure(
+            TelemetrySnapshot current,
+            DependencyGraph graph,
+            List<Symptom> symptoms) {
+        if (current.disks() == null || current.disks().isEmpty()) {
+            return;
+        }
+        for (String serviceName : graph.services()) {
+            Optional<ServiceDefinition> maybeDef = graph.profileOf(serviceName);
+            if (maybeDef.isEmpty()) {
+                continue;
+            }
+            ServiceDefinition def = maybeDef.get();
+            String diskMount = def.diskMount();
+            Integer threshold = def.diskThresholdPercent();
+            if (diskMount == null || diskMount.isBlank() || threshold == null) {
+                continue;
+            }
+
+            for (DiskUsage disk : current.disks()) {
+                if (disk != null && diskMount.equals(disk.mountPoint())) {
+                    double usedPercent = disk.usedPercent();
+                    if (usedPercent >= threshold) {
+                        symptoms.add(new Symptom(
+                                SymptomType.DISK_PRESSURE,
+                                serviceName,
+                                def.optionalHealthTarget().orElse(null),
+                                String.format(Locale.ROOT,
+                                        "Disk mount '%s' for service '%s' is at %.1f%% used (threshold=%d%%)",
+                                        diskMount, serviceName, usedPercent, threshold)));
+                    }
+                    break;
+                }
             }
         }
     }

@@ -16,4 +16,24 @@ public record PolicyDecision(
         Objects.requireNonNull(gateEvaluations, "gateEvaluations must not be null");
         gateEvaluations = List.copyOf(gateEvaluations);
     }
+
+    /**
+     * Returns true when this candidate did not auto-pass all gates, yet every failing gate
+     * failed strictly because administrator approval is required.
+     */
+    public boolean isApprovable() {
+        if (approved || gateEvaluations.isEmpty()) {
+            return false;
+        }
+        boolean sawApprovalRequired = false;
+        for (GateEvaluation evaluation : gateEvaluations) {
+            GateResult result = evaluation.result();
+            if (result.approvalRequired()) {
+                sawApprovalRequired = true;
+            } else if (!result.passed()) {
+                return false;
+            }
+        }
+        return sawApprovalRequired;
+    }
 }
